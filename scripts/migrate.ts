@@ -178,6 +178,36 @@ async function runMigration() {
   `);
   await db.execute(`CREATE UNIQUE INDEX IF NOT EXISTS "orders_payment_reference_idx" ON "orders" ("payment_reference")`);
 
+  // Ensure Row Level Security is enabled on every public table and revoke
+  // direct Data API privileges from anon and authenticated roles.
+  await db.execute(`
+    DO $$
+    DECLARE
+      tbl RECORD;
+    BEGIN
+      FOR tbl IN
+        SELECT tablename
+        FROM pg_tables
+        WHERE schemaname = 'public'
+      LOOP
+        EXECUTE format('ALTER TABLE "public".%I ENABLE ROW LEVEL SECURITY', tbl.tablename);
+        EXECUTE format('REVOKE ALL ON TABLE "public".%I FROM anon, authenticated', tbl.tablename);
+        EXECUTE format('DROP POLICY IF EXISTS "service_role_full_access" ON "public".%I', tbl.tablename);
+        EXECUTE format(
+          'CREATE POLICY "service_role_full_access" ON "public".%I FOR ALL TO service_role USING (true) WITH CHECK (true)',
+          tbl.tablename
+        );
+      END LOOP;
+    END
+    $$;
+  `);
+  await db.execute(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "public" FROM anon, authenticated`);
+  await db.execute(`REVOKE ALL ON ALL FUNCTIONS IN SCHEMA "public" FROM anon, authenticated`);
+  await db.execute(`ALTER DEFAULT PRIVILEGES IN SCHEMA "public" REVOKE ALL ON TABLES FROM anon, authenticated`);
+  await db.execute(`ALTER DEFAULT PRIVILEGES IN SCHEMA "public" REVOKE ALL ON SEQUENCES FROM anon, authenticated`);
+  await db.execute(`ALTER DEFAULT PRIVILEGES IN SCHEMA "public" REVOKE ALL ON FUNCTIONS FROM anon, authenticated`);
+  console.log('✅ Row Level Security verified on all public tables');
+
   console.log('Migration completed!');
 }
 
