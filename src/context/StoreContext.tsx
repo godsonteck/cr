@@ -257,116 +257,6 @@ const clearUnverifiedReviewStats = (product: Product): Product => ({
 
 const FALLBACK_PRODUCTS: Product[] = PRODUCTS.map(normalizeProduct);
 
-const INITIAL_SEED_ORDERS: Order[] = [
-  {
-    id: 'ord-gh-01',
-    orderNumber: 'CR-GH-9842',
-    items: [
-      {
-        product: { id: 'the-ordinary-niacinamide', name: 'Niacinamide 10% + Zinc 1%', price: 120, brand: 'The Ordinary', image: 'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=800&q=80', images: [], inStock: true, stockCount: 20, rating: 5, reviewCount: 12, category: 'skincare', categoryLabel: 'Skincare', unit: '30ml', department: 'beauty', description: '', highlights: [] },
-        quantity: 2,
-      },
-      {
-        product: { id: 'cerave-moisturizing-cream', name: 'Moisturizing Cream (Tub)', price: 210, brand: 'CeraVe', image: 'https://images.unsplash.com/photo-1556228720-195a672e8a03?auto=format&fit=crop&w=800&q=80', images: [], inStock: true, stockCount: 15, rating: 5, reviewCount: 8, category: 'skincare', categoryLabel: 'Skincare', unit: '454g', department: 'beauty', description: '', highlights: [] },
-        quantity: 1,
-      }
-    ],
-    subtotal: 450.0,
-    shippingFee: 30.0,
-    discount: 0.0,
-    total: 480.0,
-    shippingAddress: {
-      fullName: 'Nana Yaa Osei',
-      phone: '+233 24 555 0192',
-      email: 'nanayaa.osei@gmail.com',
-      city: 'Accra',
-      area: 'East Legon (Near Del Hospital)',
-      landmarkOrGps: 'GA-182-9901',
-    },
-    paymentMethod: 'momo-mtn',
-    paymentStatus: 'paid',
-    status: 'Packing Order',
-    deliveryMethod: 'standard-delivery',
-    estimatedDeliveryTime: '2-4 hours',
-    createdAt: new Date(Date.now() - 3600000 * 4).toISOString(),
-    riderInfo: {
-      riderName: 'Kwame Boateng',
-      riderPhone: '+233 24 987 6543',
-      riderLocation: 'Accra Dispatch Station',
-      estimatedArrival: '30 mins',
-      stageIndex: 2,
-    }
-  },
-  {
-    id: 'ord-gh-02',
-    orderNumber: 'CR-GH-9843',
-    items: [
-      {
-        product: { id: 'royal-umbrella-rice-5kg', name: 'Royal Umbrella Fragrant Rice (5kg)', price: 175, brand: 'Royal Umbrella', image: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80', images: [], inStock: true, stockCount: 30, rating: 5, reviewCount: 15, category: 'rice-grains', categoryLabel: 'Rice & Grains', unit: '5kg', department: 'groceries', description: '', highlights: [] },
-        quantity: 2,
-      },
-      {
-        product: { id: 'frytol-cooking-oil-3l', name: 'Frytol Pure Vegetable Oil (3L)', price: 110, brand: 'Frytol', image: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=800&q=80', images: [], inStock: true, stockCount: 25, rating: 5, reviewCount: 10, category: 'cooking-oils', categoryLabel: 'Cooking Oils', unit: '3L', department: 'groceries', description: '', highlights: [] },
-        quantity: 1,
-      }
-    ],
-    subtotal: 460.0,
-    shippingFee: 50.0,
-    discount: 20.0,
-    appliedPromoCode: 'CRGLOW15',
-    total: 490.0,
-    shippingAddress: {
-      fullName: 'Kofi Mensah-Armah',
-      phone: '+233 20 444 8821',
-      email: 'kofi.mensah@gmail.com',
-      city: 'Accra',
-      area: 'Airport Residential Area',
-      landmarkOrGps: 'GA-044-1290',
-    },
-    paymentMethod: 'momo-telecel',
-    paymentStatus: 'paid',
-    status: 'Out for Delivery',
-    deliveryMethod: 'accra-express',
-    estimatedDeliveryTime: '1-2 hours',
-    createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-    riderInfo: {
-      riderName: 'Samuel Quaye',
-      riderPhone: '+233 50 123 7890',
-      riderLocation: 'En route to Airport Residential',
-      estimatedArrival: '15 mins',
-      stageIndex: 3,
-    }
-  },
-  {
-    id: 'ord-gh-03',
-    orderNumber: 'CR-GH-9844',
-    items: [
-      {
-        product: { id: 'cosrx-snail-mucin', name: 'Advanced Snail 96 Mucin Essence', price: 165, brand: 'COSRX', image: 'https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?auto=format&fit=crop&w=800&q=80', images: [], inStock: true, stockCount: 18, rating: 5, reviewCount: 22, category: 'skincare', categoryLabel: 'Skincare', unit: '100ml', department: 'beauty', description: '', highlights: [] },
-        quantity: 1,
-      }
-    ],
-    subtotal: 165.0,
-    shippingFee: 30.0,
-    discount: 0.0,
-    total: 195.0,
-    shippingAddress: {
-      fullName: 'Abena Serwaa',
-      phone: '+233 55 981 2341',
-      email: 'abena.serwaa@outlook.com',
-      city: 'Accra',
-      area: 'Cantonments (Close to Embassy)',
-      landmarkOrGps: 'GA-019-3321',
-    },
-    paymentMethod: 'cash-on-delivery',
-    paymentStatus: 'pending',
-    status: 'Confirmed',
-    deliveryMethod: 'standard-delivery',
-    estimatedDeliveryTime: 'Same day',
-    createdAt: new Date(Date.now() - 3600000 * 1).toISOString(),
-  }
-];
-
 const INITIAL_SEED_PROMOS: PromoCode[] = [];
 
 const INITIAL_SEED_FLASH_DEALS: FlashDeal[] = [];
@@ -413,13 +303,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const [loadingCategories, setLoadingCategories] = useState(false);
 
-  const [orders, setOrders] = useState<Order[]>(() => {
-    try {
-      const saved = localStorage.getItem('cr_orders');
-      if (saved) return JSON.parse(saved);
-    } catch { return INITIAL_SEED_ORDERS; }
-    return INITIAL_SEED_ORDERS;
-  });
+  // Orders are financial and fulfillment records: they must always come from
+  // the server, never from demo content or a browser cache.
+  const [orders, setOrders] = useState<Order[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
 
   const [promoCodes, setPromoCodes] = useState<PromoCode[]>(() => {
@@ -508,11 +394,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Sync small, non-critical caches only. Products deliberately stay out of localStorage.
   useEffect(() => {
     try { localStorage.removeItem('cr_products'); } catch {}
+    try { localStorage.removeItem('cr_orders'); } catch {}
   }, []);
-
-  useEffect(() => {
-    persistCache('cr_orders', orders);
-  }, [orders]);
 
   useEffect(() => {
     persistCache('cr_promos', promoCodes);
@@ -1349,7 +1232,7 @@ const addOrder = async (order: Order) => {
     setProducts([]);
     setCategories(CATEGORIES_CONFIG);
     setBrands(BRANDS_LIST);
-    setOrders(INITIAL_SEED_ORDERS);
+    setOrders([]);
     setPromoCodes(INITIAL_SEED_PROMOS);
     setFlashDeals(INITIAL_SEED_FLASH_DEALS);
     setStoreSettings(DEFAULT_STORE_SETTINGS);
