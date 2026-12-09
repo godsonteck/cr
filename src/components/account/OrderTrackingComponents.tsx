@@ -358,12 +358,16 @@ export interface OrderStatusHeroProps {
   order: Order;
   onViewDetails?: () => void;
   onReceipt?: () => void;
+  onConfirmReceipt?: () => void;
+  confirmingReceipt?: boolean;
 }
 
 export const OrderStatusHero: React.FC<OrderStatusHeroProps> = ({
   order,
   onViewDetails,
   onReceipt,
+  onConfirmReceipt,
+  confirmingReceipt = false,
 }) => {
   const currentIdx = STATUS_INDEX[order.status] ?? 1;
   const isDelivered = order.status === 'Delivered';
@@ -444,6 +448,17 @@ export const OrderStatusHero: React.FC<OrderStatusHeroProps> = ({
                   aria-label="View full order details"
                 >
                   Full Details <ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              )}
+              {onConfirmReceipt && isOutForDelivery && !order.customerReceivedAt && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={onConfirmReceipt}
+                  disabled={confirmingReceipt}
+                  className="flex-1 sm:flex-none rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  {confirmingReceipt ? 'Confirming...' : 'Order received'}
                 </Button>
               )}
             </div>

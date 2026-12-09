@@ -816,11 +816,13 @@ export const OrderConfirmationPage: React.FC = () => {
   const location = useLocation();
   const { orderId } = useParams<{ orderId: string }>();
   const { storeSettings } = useStore();
+  const { showAlert } = useAlert();
   const guestCheckoutKey = new URLSearchParams(location.search).get('guestCheckoutKey');
   const [order, setOrder] = useState<Order | null>((location.state as { order?: Order })?.order || null);
   const [loading, setLoading] = useState(!order && Boolean(orderId));
   const [pickupDetailsCopied, setPickupDetailsCopied] = useState(false);
   const [orderNumCopied, setOrderNumCopied] = useState(false);
+  const [confirmingReceipt, setConfirmingReceipt] = useState(false);
 
   const fetchOrder = useCallback(() => {
     if (!orderId) return;
@@ -890,6 +892,22 @@ export const OrderConfirmationPage: React.FC = () => {
       }
     } catch {
       // Sharing can be cancelled by the user; no error message is needed.
+    }
+  };
+
+  const confirmOrderReceipt = async () => {
+    if (!order) return;
+    setConfirmingReceipt(true);
+    try {
+      const updated = await api.post<Order>('/orders?action=confirm-receipt', {
+        orderId: order.id,
+        ...(guestCheckoutKey ? { guestCheckoutKey } : {}),
+      });
+      setOrder(updated);
+    } catch (error: any) {
+      showAlert(error?.message || 'Unable to confirm receipt. Please try again.', 'error');
+    } finally {
+      setConfirmingReceipt(false);
     }
   };
 
@@ -991,6 +1009,23 @@ export const OrderConfirmationPage: React.FC = () => {
                 <div className="pt-2 pb-1">
                   <OrderProgressTracker status={order.status} />
                 </div>
+
+                {order.status === 'Out for Delivery' && !order.customerReceivedAt && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                    <p className="text-xs font-bold text-emerald-900 dark:text-emerald-100">Has your order arrived?</p>
+                    <p className="mt-0.5 text-[11px] text-emerald-800 dark:text-emerald-200">Confirm once you have received all items.</p>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => void confirmOrderReceipt()}
+                      disabled={confirmingReceipt}
+                      className="mt-3 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                      {confirmingReceipt ? 'Confirming...' : 'Yes, I received my order'}
+                    </Button>
+                  </div>
+                )}
 
                 {/* Courier / Rider banner if available */}
                 {(order.riderInfo?.riderName || order.riderInfo?.riderPhone || order.riderInfo?.riderLocation) && (

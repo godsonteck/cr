@@ -617,6 +617,7 @@ export const AccountPage: React.FC = () => {
     }
   }, [location.search]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [confirmingReceiptId, setConfirmingReceiptId] = useState<string | null>(null);
   const [remoteOrders, setRemoteOrders] = useState<Order[]>([]);
 
   // Profile Edit State
@@ -719,6 +720,22 @@ export const AccountPage: React.FC = () => {
       }
     } finally {
       setLoadingOrders(false);
+    }
+  };
+
+  const confirmOrderReceipt = async (order: Order) => {
+    setConfirmingReceiptId(order.id);
+    try {
+      const updated = await api.post<Order>('/orders?action=confirm-receipt', { orderId: order.id });
+      setRemoteOrders(current => {
+        const source = current.length > 0 ? current : (user?.orders || []);
+        return source.map(item => item.id === updated.id ? updated : item);
+      });
+      showAlert(`Order #${updated.orderNumber} marked as received.`, 'success');
+    } catch (error: any) {
+      showAlert(error?.message || 'Unable to confirm receipt. Please try again.', 'error');
+    } finally {
+      setConfirmingReceiptId(null);
     }
   };
 
@@ -1238,6 +1255,8 @@ export const AccountPage: React.FC = () => {
                     order={activeOrders[0]}
                     onViewDetails={() => setActiveTab('orders')}
                     onReceipt={() => setViewingInvoiceOrder(activeOrders[0])}
+                    onConfirmReceipt={() => void confirmOrderReceipt(activeOrders[0])}
+                    confirmingReceipt={confirmingReceiptId === activeOrders[0].id}
                   />
                 )}
 
@@ -1574,6 +1593,18 @@ export const AccountPage: React.FC = () => {
 
                         {/* ── Actions ── */}
                         <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-[#F0E4DC] dark:border-[#2C2426] mt-5">
+                          {ord.status === 'Out for Delivery' && !ord.customerReceivedAt && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => void confirmOrderReceipt(ord)}
+                              disabled={confirmingReceiptId === ord.id}
+                              className="rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCheck className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                              {confirmingReceiptId === ord.id ? 'Confirming...' : 'Order received'}
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="sm"

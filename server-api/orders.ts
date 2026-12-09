@@ -95,6 +95,7 @@ function describeValidationError(error: z.ZodError) {
 }
 
 const paystackConfirmSchema = z.object({ orderId: z.string().uuid(), reference: z.string().min(10).max(100) });
+const customerReceiptSchema = z.object({ orderId: z.string().uuid(), guestCheckoutKey: z.string().min(12).max(160).optional() });
 
 async function releaseFailedPaystackOrder(orderId: string): Promise<boolean> {
   return db.transaction(async tx => {
@@ -412,6 +413,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return updated;
       });
       return res.status(200).json(refundedOrder);
+    }
+
+    if (method === 'POST' && query.action === 'confirm-receipt') {
+      const parsed = customerReceiptSchema.safeParse(body);
+      if (!parsed.success) return res.status(400).json({ error: 'A valid order is required.' });
+
+      const auth = parsed.data.guestCheckoutKey ? null : await requireAuth(req, res);
+      if (!parsed.data.guestCheckoutKey && !auth) return;
+
+      const [order] = await db.select().from(orders).where(eq(orders.id, parsed.data.orderId)).limit(1);
+      const ownsOrder = auth
+        ? auth.role !== 'admin' && order?.userId === auth.sub
+        : order?.userId == null && order?.idempotencyKey === parsed.data.guestCheckoutKey;
+      if (!order || !ownsOrder) return res.status(404).json({ error: 'Order not found.' });
+      if (order.customerReceivedAt) return res.status(200).json(order);
+      if (order.status !== 'Out for Delivery' && order.status !== 'Delivered') {
+        return res.status(409).json({ error: 'You can confirm receipt once your order is out for delivery.' });
+      }
+
+      const receivedAt = new Date();
+      const [updated] = await db.update(orders).set({
+        status: 'Delivered',
+        customerReceivedAt: receivedAt,
+        updatedAt: receivedAt,
+      }).where(and(eq(orders.id, order.id), sql`${orders.customerReceivedAt} IS NULL`)).returning();
+      if (!updated) return res.status(409).json({ error: 'This order was updated. Please refresh and try again.' });
+
+      await db.insert(notifications).values({
+        userId: null,
+        type: 'order',
+        title: 'Customer confirmed receipt',
+        message: `Customer confirmed receipt of order #${updated.orderNumber}.`,
+        actionUrl: '/admin?tab=orders',
+      });
+      return res.status(200).json(updated);
     }
 
     if (method === 'POST' && query.action === 'confirm-paystack') {

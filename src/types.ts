@@ -319,6 +319,7 @@ export interface Order {
   paymentReference?: string;
   paymentSenderPhone?: string;
   riderInfo?: RiderTrackingInfo;
+  customerReceivedAt?: string | null;
   adminNotes?: Array<{
     note: string;
     status: OrderStatus;

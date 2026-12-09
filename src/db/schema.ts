@@ -244,6 +244,7 @@ export const orders = pgTable('orders', {
     estimatedArrival?: string;
     stageIndex?: number;
   }>(),
+  customerReceivedAt: timestamp('customer_received_at'),
   adminNotes: jsonb('admin_notes').$type<Array<{
     note: string;
     status: string;

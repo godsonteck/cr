@@ -116,6 +116,7 @@ async function runMigration() {
     `ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "admin_notes" jsonb NOT NULL DEFAULT '[]'::jsonb`,
     `ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "idempotency_key" varchar(160)`,
     `ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "cashier_name" varchar(100)`,
+    `ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "customer_received_at" timestamp`,
     `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "profile_image" text`,
     `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "admin_notes" text`,
     `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "loyalty_points" integer NOT NULL DEFAULT 0`,
