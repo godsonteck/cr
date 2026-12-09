@@ -269,11 +269,13 @@ export const AdminPortal: React.FC = () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
     try {
-      const results = await Promise.allSettled([
-        store.fetchProducts({ includeUnpublished: true }),
-        store.fetchOrders(),
-        store.fetchAdminNotifications(),
-      ]);
+      // These endpoints all open a database-backed serverless request. Keep
+      // refreshes serial to avoid an otherwise unnecessary connection burst
+      // (especially while the 500-product admin catalog is being returned).
+      const productResult = await Promise.allSettled([store.fetchProducts({ includeUnpublished: true })]);
+      const orderResult = await Promise.allSettled([store.fetchOrders()]);
+      const notificationResult = await Promise.allSettled([store.fetchAdminNotifications()]);
+      const results = [productResult[0], orderResult[0], notificationResult[0]];
       if (results.some(result => result.status === 'rejected')) {
         showAlert('Some portal data could not be refreshed. Please try again.', 'error');
       } else {

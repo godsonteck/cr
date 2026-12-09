@@ -62,10 +62,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
   const handleRefresh = async () => {
     setLoading(true);
     try {
-      const [productsResult, ordersResult] = await Promise.allSettled([
+      // Avoid competing database-backed requests during a manual refresh.
+      // The catalog can be large, so load it before requesting order data.
+      const [productsResult] = await Promise.allSettled([
         store.fetchProducts({ includeUnpublished: true }),
-        store.fetchOrders(),
       ]);
+      const [ordersResult] = await Promise.allSettled([store.fetchOrders()]);
 
       const authFailed = [productsResult, ordersResult].some(
         r => r.status === 'rejected' && (r.reason?.status === 401 || r.reason?.status === 403)
