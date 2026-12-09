@@ -647,6 +647,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
         localStorage.setItem('admin_session', JSON.stringify(restored));
         setAdminSession(restored);
+        // Orders are server-authoritative. Loading them here is essential for
+        // an existing session restored after a page reload.
+        void fetchOrders().catch(() => {});
       })
       .catch(() => {
         // The user may have successfully signed in while this older request
@@ -658,7 +661,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
 
     return () => { cancelled = true; };
-  }, []);
+  }, [fetchOrders]);
 
   useEffect(() => {
     const handleExpiredAdminSession = (event: Event) => {
