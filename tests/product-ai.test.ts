@@ -5,9 +5,11 @@ process.env.DATABASE_URL = 'postgresql://test:test@127.0.0.1:5432/product_ai_tes
 process.env.JWT_SECRET = 'product-ai-test-secret-with-at-least-32-characters';
 
 const {
+  buildGeminiRequestBody,
   createPrompt,
   getImageModelCandidates,
   isGeneralPurposeFlashModel,
+  parseModelText,
   requestProductDetails,
 } = await import('../server-api/product-ai.js');
 
@@ -105,4 +107,130 @@ test('reports when every candidate rejects image input', async t => {
   const result = await requestProductDetails('test-key-no-image', requestBody);
   assert.equal(result.response.status, 400);
   assert.equal(result.noImageCapableModel, true);
+});
+
+test('multi-image prompt instructs Gemini to distinguish variations from angles', () => {
+  const prompt = createPrompt(2);
+  assert.match(prompt, /MULTI-IMAGE VARIATION DETECTION \(2 photos provided/);
+  assert.match(prompt, /DISTINCT VARIATIONS/);
+  assert.match(prompt, /SAME PRODUCT \/ MULTIPLE ANGLES/);
+  assert.match(prompt, /Photo index 0/);
+  assert.match(prompt, /Photo index 1/);
+});
+
+test('buildGeminiRequestBody labels multiple images in order and expands output budget', () => {
+  const body = JSON.parse(buildGeminiRequestBody([
+    { mimeType: 'image/jpeg', data: 'abc' },
+    { mimeType: 'image/png', data: 'def' },
+  ]));
+  const parts = body.contents[0].parts;
+  assert.equal(parts.length, 5);
+  assert.equal(parts[1].text, 'Photo index 0:');
+  assert.equal(parts[2].inlineData.data, 'abc');
+  assert.equal(parts[3].text, 'Photo index 1:');
+  assert.equal(parts[4].inlineData.data, 'def');
+  assert.equal(body.generationConfig.maxOutputTokens, 3200);
+  assert.ok(body.generationConfig.responseSchema.required.includes('variations'));
+});
+
+test('parseModelText maps two detected product photos to reconciled variations', () => {
+  const urls = [
+    'https://cdn.example.com/products/vanilla.jpg',
+    'https://cdn.example.com/products/rose.jpg',
+  ];
+  const raw = JSON.stringify({
+    name: 'Velvet Body Mist',
+    brand: 'GlowCo',
+    department: 'beauty',
+    category: 'fragrances',
+    categoryLabel: 'Body Mist',
+    unit: '250ml Bottle',
+    packSize: '250ml',
+    description: 'Velvet Body Mist is a refreshing daily fragrance mist crafted for long-lasting everyday wear.\n\nChoose between warm vanilla or floral rose depending on your mood and occasion.',
+    highlights: ['250ml bottle', 'Everyday mist', 'Two signature scents', 'Travel friendly'],
+    seoTitle: 'Velvet Body Mist 250ml | GlowCo',
+    seoDescription: 'Shop Velvet Body Mist by GlowCo in Vanilla and Rose 250ml bottles.',
+    seoSlug: 'velvet-body-mist',
+    origin: 'Ghana',
+    details: { howToUse: 'Spray lightly on pulse points.', ingredients: '', benefits: 'Refreshing daily scent.' },
+    hasVariations: true,
+    primaryImageIndex: 1,
+    options: [{ name: 'Scent', values: ['Vanilla'] }],
+    variations: [
+      {
+        name: 'Vanilla',
+        imageIndex: 0,
+        unit: '250ml',
+        description: 'Warm, creamy vanilla body mist in a 250ml spray bottle for soft everyday wear.',
+        optionValues: [{ name: 'Scent', value: 'Vanilla' }],
+      },
+      {
+        name: 'Rose',
+        imageIndex: 1,
+        unit: '250ml',
+        description: '',
+        optionValues: [{ name: 'Scent', value: 'Rose' }],
+      },
+    ],
+  });
+
+  const parsed = parseModelText(raw, urls);
+  assert.ok(parsed);
+  assert.equal(parsed.hasVariations, true);
+  assert.equal(parsed.primaryImageUrl, urls[1]);
+  assert.deepEqual(parsed.options, [{ name: 'Scent', values: ['Vanilla', 'Rose'] }]);
+  assert.equal(parsed.variations.length, 2);
+  assert.equal(parsed.variations[0].imageUrl, urls[0]);
+  assert.deepEqual(parsed.variations[0].options, { Scent: 'Vanilla' });
+  assert.equal(parsed.variations[1].imageUrl, urls[1]);
+  assert.deepEqual(parsed.variations[1].options, { Scent: 'Rose' });
+  assert.match(parsed.variations[1].description, /Velvet Body Mist — Rose \(250ml\)/);
+});
+
+test('parseModelText collapses degenerate variation lists to hasVariations false', () => {
+  const urls = [
+    'https://cdn.example.com/products/front.jpg',
+    'https://cdn.example.com/products/back.jpg',
+  ];
+  const raw = JSON.stringify({
+    name: 'Shea Butter Cream',
+    brand: 'Pure',
+    department: 'beauty',
+    category: 'skincare',
+    categoryLabel: 'Face Cream',
+    unit: '100ml Jar',
+    packSize: '100ml',
+    description: 'Pure Shea Butter Cream hydrates dry skin.\n\nIdeal for daily morning and evening moisturising.',
+    highlights: ['100ml jar'],
+    seoTitle: 'Pure Shea Butter Cream',
+    seoDescription: 'Hydrating 100ml shea butter cream for daily skin care.',
+    seoSlug: 'pure-shea-butter-cream',
+    origin: '',
+    details: { howToUse: '', ingredients: '', benefits: '' },
+    hasVariations: true,
+    primaryImageIndex: 0,
+    options: [{ name: 'Size', values: ['100ml'] }],
+    variations: [
+      {
+        name: '100ml',
+        imageIndex: 0,
+        unit: '100ml',
+        description: 'Standard 100ml jar.',
+        optionValues: [{ name: 'Size', value: '100ml' }],
+      },
+      {
+        name: 'Invalid out of range',
+        imageIndex: 5,
+        unit: '200ml',
+        description: 'Should be ignored.',
+        optionValues: [{ name: 'Size', value: '200ml' }],
+      },
+    ],
+  });
+
+  const parsed = parseModelText(raw, urls);
+  assert.ok(parsed);
+  assert.equal(parsed.hasVariations, false);
+  assert.deepEqual(parsed.options, []);
+  assert.deepEqual(parsed.variations, []);
 });

@@ -8,6 +8,14 @@ import { api } from '../../lib/api';
 
 interface ProductModalProps { isOpen: boolean; onClose: () => void; productToEdit?: Product | null; }
 type VariantDraft = ProductVariant & { optionValues: Record<string, string> };
+type ProductVariationSuggestion = {
+  name: string;
+  imageIndex: number;
+  imageUrl: string;
+  unit: string;
+  description: string;
+  options: Record<string, string>;
+};
 type ProductImageSuggestion = {
   name: string;
   brand: string;
@@ -15,6 +23,7 @@ type ProductImageSuggestion = {
   category: CategoryType;
   categoryLabel: string;
   unit: string;
+  packSize?: string;
   description: string;
   highlights: string[];
   seoTitle: string;
@@ -22,7 +31,54 @@ type ProductImageSuggestion = {
   seoSlug: string;
   origin: string;
   details: NonNullable<Product['details']>;
+  hasVariations?: boolean;
+  primaryImageIndex?: number;
+  primaryImageUrl?: string;
+  options?: ProductOption[];
+  variations?: ProductVariationSuggestion[];
 };
+
+const MAX_AI_PHOTOS = 8;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function toRichVariationHtml(text: string): string {
+  const clean = text.trim();
+  if (!clean) return '';
+  return clean
+    .split(/\n{2,}/)
+    .map(paragraph => paragraph.trim())
+    .filter(Boolean)
+    .map(paragraph => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+}
+
+function mergeProductOptions(existing: ProductOption[], incoming: ProductOption[]): ProductOption[] {
+  const map = new Map<string, { name: string; values: string[] }>();
+  const addAll = (list: ProductOption[]) => {
+    for (const opt of list) {
+      const name = opt.name.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const entry = map.get(key) || { name, values: [] };
+      for (const rawVal of opt.values) {
+        const val = rawVal.trim();
+        if (val && !entry.values.some(v => v.toLowerCase() === val.toLowerCase())) {
+          entry.values.push(val);
+        }
+      }
+      if (entry.values.length > 0) map.set(key, entry);
+    }
+  };
+  addAll(existing);
+  addAll(incoming);
+  return Array.from(map.values());
+}
 
 const categoriesByDepartment: Record<DepartmentType, { value: CategoryType; label: string }[]> = {
   beauty: [
@@ -56,16 +112,28 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
   const [catalogOpen, setCatalogOpen] = useState(false); const [newBrandName, setNewBrandName] = useState(''); const [newCategoryId, setNewCategoryId] = useState(''); const [newCategoryName, setNewCategoryName] = useState(''); const [newCategoryImage, setNewCategoryImage] = useState('');
   const [discountBadge, setDiscountBadge] = useState(''); const [unit, setUnit] = useState(''); const [barcode, setBarcode] = useState(''); const [serialNumber, setSerialNumber] = useState(''); const [image, setImage] = useState(''); const [uploadedImages, setUploadedImages] = useState<string[]>([]); const [isDragging, setIsDragging] = useState(false); const fileInputRef = useRef<HTMLInputElement>(null);
   const [imageUrlInput, setImageUrlInput] = useState(''); const [showUrlInput, setShowUrlInput] = useState(false); const [isProcessingPhotos, setIsProcessingPhotos] = useState(false); const [isGeneratingDetails, setIsGeneratingDetails] = useState(false);
+  const [aiStatusText, setAiStatusText] = useState(''); const [aiVariationNotice, setAiVariationNotice] = useState('');
+  const uploadedImagesRef = useRef<string[]>([]); const aiRequestSeqRef = useRef(0);
   const [description, setDescription] = useState(''); const [highlights, setHighlights] = useState<string[]>([]); const [badge, setBadge] = useState<Product['badge']>(); const [inStock, setInStock] = useState(true); const [isPublished, setIsPublished] = useState(true); const [stockCount, setStockCount] = useState(2);
   const [seoTitle, setSeoTitle] = useState(''); const [seoDescription, setSeoDescription] = useState(''); const [seoSlug, setSeoSlug] = useState('');
   const [options, setOptions] = useState<ProductOption[]>([]); const [variants, setVariants] = useState<VariantDraft[]>([]); const [origin, setOrigin] = useState(''); const [howToUse, setHowToUse] = useState(''); const [ingredients, setIngredients] = useState(''); const [benefits, setBenefits] = useState(''); const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
+    uploadedImagesRef.current = uploadedImages;
+  }, [uploadedImages]);
+
+  useEffect(() => {
     if (!isOpen) return;
+    aiRequestSeqRef.current += 1;
+    setAiStatusText('');
+    setAiVariationNotice('');
     if (productToEdit) {
       const product = productToEdit;
-      setName(product.name); setDepartment(product.department || 'beauty'); setBrand(product.brand); setCategory(product.category); setCategoryLabel(product.categoryLabel || ''); setSeoTitle(product.seoTitle || ''); setSeoDescription(product.seoDescription || ''); setSeoSlug(product.seoSlug || ''); setPrice(product.price); setWholesalePrice(product.wholesalePrice); setDeliveryPrice(product.deliveryPrice); setOriginalPrice(product.originalPrice); setDiscountBadge(product.discountBadge || ''); setUnit(product.unit || ''); setBarcode(product.barcode || ''); setSerialNumber(product.serialNumber || ''); setImage(product.image || ''); setUploadedImages(product.images?.length ? product.images : product.image ? [product.image] : []); setDescription(product.description); setHighlights(product.highlights || []); setBadge(product.badge); setInStock(product.inStock); setIsPublished(product.isPublished !== false); setStockCount(product.stockCount || 0); setOptions(product.options || []); setVariants((product.variants || []).map(variant => ({ ...variant, description: variant.description || '', optionValues: variant.options || {} }))); setOrigin(product.origin || ''); setHowToUse(product.details?.howToUse || ''); setIngredients(product.details?.ingredients || ''); setBenefits(product.details?.benefits || '');
+      const initialImages = product.images?.length ? product.images : product.image ? [product.image] : [];
+      uploadedImagesRef.current = initialImages;
+      setName(product.name); setDepartment(product.department || 'beauty'); setBrand(product.brand); setCategory(product.category); setCategoryLabel(product.categoryLabel || ''); setSeoTitle(product.seoTitle || ''); setSeoDescription(product.seoDescription || ''); setSeoSlug(product.seoSlug || ''); setPrice(product.price); setWholesalePrice(product.wholesalePrice); setDeliveryPrice(product.deliveryPrice); setOriginalPrice(product.originalPrice); setDiscountBadge(product.discountBadge || ''); setUnit(product.unit || ''); setBarcode(product.barcode || ''); setSerialNumber(product.serialNumber || ''); setImage(product.image || ''); setUploadedImages(initialImages); setDescription(product.description); setHighlights(product.highlights || []); setBadge(product.badge); setInStock(product.inStock); setIsPublished(product.isPublished !== false); setStockCount(product.stockCount || 0); setOptions(product.options || []); setVariants((product.variants || []).map(variant => ({ ...variant, description: variant.description || '', optionValues: variant.options || {} }))); setOrigin(product.origin || ''); setHowToUse(product.details?.howToUse || ''); setIngredients(product.details?.ingredients || ''); setBenefits(product.details?.benefits || ''); setIsGeneratingDetails(false);
     } else {
+      uploadedImagesRef.current = [];
       setName(''); setDepartment('beauty'); setBrand(''); setNewBrandInput(''); setNewBrandName(''); setCategory('skincare'); setCategoryLabel(''); setSeoTitle(''); setSeoDescription(''); setSeoSlug(''); setPrice(0); setWholesalePrice(undefined); setDeliveryPrice(undefined); setOriginalPrice(undefined); setDiscountBadge(''); setUnit(''); setBarcode(''); setSerialNumber(''); setImage(''); setUploadedImages([]); setDescription(''); setHighlights([]); setBadge(undefined); setInStock(true); setIsPublished(true); setStockCount(2); setOptions([]); setVariants([]); setOrigin(''); setHowToUse(''); setIngredients(''); setBenefits(''); setIsGeneratingDetails(false);
     }
   }, [isOpen, productToEdit, brands]);
@@ -81,50 +149,161 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
 
   if (!isOpen) return null;
 
-  const fillDetailsFromPhoto = async (imageUrl: string) => {
+  const analyzePhotosWithAI = async (
+    targetUrls: string[],
+    mode: 'full' | 'variations-only' = 'full',
+    newlyAddedUrls?: string[],
+    silentOnNoVariations = false,
+  ) => {
+    const cleanUrls = Array.from(new Set(targetUrls.filter(Boolean))).slice(0, MAX_AI_PHOTOS);
+    if (!cleanUrls.length) return;
+
+    const requestId = ++aiRequestSeqRef.current;
     setIsGeneratingDetails(true);
+    setAiStatusText(
+      cleanUrls.length > 1
+        ? `AI is inspecting ${cleanUrls.length} photos to fill details & detect variations…`
+        : 'AI is reading product details from the photo…',
+    );
+
     try {
-      const response = await api.post<{ details: ProductImageSuggestion }>('/product-ai', { imageUrl });
+      const payload = cleanUrls.length === 1
+        ? { imageUrl: cleanUrls[0] }
+        : { imageUrls: cleanUrls };
+      const response = await api.post<{ details: ProductImageSuggestion }>('/product-ai', payload);
+      if (aiRequestSeqRef.current !== requestId) return;
+
       const suggestion = response.details;
       if (!suggestion?.name?.trim()) throw new Error('Could not read the product name. Please enter it manually.');
 
-      setName(suggestion.name);
-      setDepartment(suggestion.department);
-      setCategory(suggestion.category);
-      setCategoryLabel(suggestion.categoryLabel);
-      setUnit(suggestion.unit);
-      setDescription(suggestion.description);
-      setHighlights(suggestion.highlights);
-      setSeoTitle(suggestion.seoTitle);
-      setSeoDescription(suggestion.seoDescription);
-      setSeoSlug(suggestion.seoSlug);
-      setOrigin(suggestion.origin);
-      setHowToUse(suggestion.details.howToUse || '');
-      setIngredients(suggestion.details.ingredients || '');
-      setBenefits(suggestion.details.benefits || '');
+      if (mode === 'full') {
+        setName(suggestion.name);
+        setDepartment(suggestion.department);
+        setCategory(suggestion.category);
+        setCategoryLabel(suggestion.categoryLabel);
+        setUnit(suggestion.unit);
+        setDescription(suggestion.description);
+        setHighlights(suggestion.highlights);
+        setSeoTitle(suggestion.seoTitle);
+        setSeoDescription(suggestion.seoDescription);
+        setSeoSlug(suggestion.seoSlug);
+        setOrigin(suggestion.origin);
+        setHowToUse(suggestion.details.howToUse || '');
+        setIngredients(suggestion.details.ingredients || '');
+        setBenefits(suggestion.details.benefits || '');
 
-      if (suggestion.brand) {
-        const existingBrand = brands.find(value => value.toLowerCase() === suggestion.brand.toLowerCase());
-        if (existingBrand) {
-          setBrand(existingBrand);
+        if (suggestion.brand) {
+          const existingBrand = brands.find(value => value.toLowerCase() === suggestion.brand.toLowerCase());
+          if (existingBrand) {
+            setBrand(existingBrand);
+            setNewBrandName('');
+            setNewBrandInput('');
+          } else {
+            setBrand('__NEW__');
+            setNewBrandName(suggestion.brand);
+            setNewBrandInput(suggestion.brand);
+          }
+        } else {
+          setBrand('');
           setNewBrandName('');
           setNewBrandInput('');
-        } else {
-          setBrand('__NEW__');
-          setNewBrandName(suggestion.brand);
-          setNewBrandInput(suggestion.brand);
         }
-      } else {
-        setBrand('');
-        setNewBrandName('');
-        setNewBrandInput('');
+
+        if (suggestion.primaryImageUrl && cleanUrls.includes(suggestion.primaryImageUrl)) {
+          setImage(suggestion.primaryImageUrl);
+        }
       }
 
-      showToast('Details filled from photo. Review them and enter the price.');
+      const detectedVariations = suggestion.hasVariations && suggestion.variations?.length
+        ? suggestion.variations
+        : [];
+
+      if (detectedVariations.length >= 2) {
+        const defaultStock = Math.max(0, stockCount || 0);
+        const existingByImage = new Map<string, VariantDraft>();
+        const existingByName = new Map<string, VariantDraft>();
+        variants.forEach(variant => {
+          if (variant.image) existingByImage.set(variant.image, variant);
+          if (variant.name.trim()) existingByName.set(variant.name.trim().toLowerCase(), variant);
+        });
+
+        const toVariantDraft = (variation: ProductVariationSuggestion, index: number, matched?: VariantDraft): VariantDraft => ({
+          id: matched?.id || `variant-${Date.now()}-${index}`,
+          name: variation.name,
+          price: matched?.price ?? (price || 0),
+          wholesalePrice: matched?.wholesalePrice,
+          originalPrice: matched?.originalPrice,
+          inStock: matched ? Boolean((matched.stockCount ?? 0) > 0) : defaultStock > 0,
+          stockCount: matched ? (matched.stockCount ?? 0) : defaultStock,
+          image: variation.imageUrl || matched?.image || cleanUrls[0] || '',
+          description: matched?.description?.replace(/<[^>]*>/g, '').trim()
+            ? matched.description!
+            : toRichVariationHtml(variation.description),
+          barcode: matched?.barcode,
+          serialNumber: matched?.serialNumber,
+          optionValues: Object.keys(variation.options || {}).length ? variation.options : (matched?.optionValues || {}),
+        });
+
+        if (mode === 'full' || variants.length === 0) {
+          const nextVariants = detectedVariations.map((variation, index) => {
+            const matched = existingByImage.get(variation.imageUrl) || existingByName.get(variation.name.trim().toLowerCase());
+            return toVariantDraft(variation, index, matched);
+          });
+          setOptions(suggestion.options || []);
+          setVariants(nextVariants);
+          setAiVariationNotice(
+            `AI detected ${nextVariants.length} distinct variations across your uploaded photos. Review each variation name, price, and stock below.`,
+          );
+          showToast(
+            mode === 'full'
+              ? `Detected ${nextVariants.length} product variations and filled details. Review prices and stock before saving.`
+              : `Added ${nextVariants.length} variations from your photos. Review prices and stock before saving.`,
+          );
+        } else {
+          const newSet = newlyAddedUrls?.length ? new Set(newlyAddedUrls) : null;
+          const newVariations = detectedVariations.filter(variation => {
+            const alreadyMatched = existingByImage.has(variation.imageUrl)
+              || existingByName.has(variation.name.trim().toLowerCase());
+            if (alreadyMatched) return false;
+            return newSet ? newSet.has(variation.imageUrl) || !variants.some(v => v.image === variation.imageUrl) : true;
+          });
+
+          if (newVariations.length > 0) {
+            const appended = newVariations.map((variation, index) =>
+              toVariantDraft(variation, variants.length + index),
+            );
+            setVariants(previous => [...previous, ...appended]);
+            setOptions(previous => mergeProductOptions(previous, suggestion.options || []));
+            setAiVariationNotice(
+              `AI detected and added ${appended.length} new variation${appended.length === 1 ? '' : 's'} from your newly uploaded photos.`,
+            );
+            showToast(
+              `Added ${appended.length} new variation${appended.length === 1 ? '' : 's'} from your photos. Review prices and stock before saving.`,
+            );
+          } else if (!silentOnNoVariations) {
+            showToast('All uploaded photos already match your existing variations.');
+          }
+        }
+      } else {
+        setAiVariationNotice('');
+        if (mode === 'full') {
+          showToast(
+            cleanUrls.length > 1
+              ? 'Photos look like multiple views of the same product. Details filled — review and enter the price.'
+              : 'Details filled from photo. Review them and enter the price.',
+          );
+        } else if (!silentOnNoVariations) {
+          showToast('These photos appear to show the same product — no separate variations detected.');
+        }
+      }
     } catch (error: any) {
+      if (aiRequestSeqRef.current !== requestId) return;
       showToast(error?.data?.error || error?.message || 'Could not read this photo. You can enter the details manually.');
     } finally {
-      setIsGeneratingDetails(false);
+      if (aiRequestSeqRef.current === requestId) {
+        setIsGeneratingDetails(false);
+        setAiStatusText('');
+      }
     }
   };
 
@@ -141,13 +320,16 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
       const images = await Promise.all(
         valid.map(file => uploadImageToR2(file, adminToken))
       );
-      setUploadedImages(previous => {
-        const next = Array.from(new Set([...previous, ...images]));
-        return next;
-      });
+      const nextImages = Array.from(new Set([...uploadedImagesRef.current, ...images]));
+      uploadedImagesRef.current = nextImages;
+      setUploadedImages(nextImages);
       setImage(previous => previous || images[0]);
       showToast(valid.length === 1 ? 'Photo uploaded' : `${valid.length} photos uploaded`);
-      if (!productToEdit && images[0]) await fillDetailsFromPhoto(images[0]);
+      if (!productToEdit && nextImages.length > 0) {
+        await analyzePhotosWithAI(nextImages, 'full');
+      } else if (productToEdit && nextImages.length >= 2) {
+        await analyzePhotosWithAI(nextImages, 'variations-only', images, true);
+      }
     } catch (error: any) {
       showToast(error?.message || 'Could not upload photos. Please try again.');
     } finally {
@@ -162,22 +344,28 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
       showToast('Use a public Cloudflare R2 or Supabase Storage image URL (https://).');
       return;
     }
-    setUploadedImages(previous => Array.from(new Set([...previous, url])));
+    const nextImages = Array.from(new Set([...uploadedImagesRef.current, url]));
+    uploadedImagesRef.current = nextImages;
+    setUploadedImages(nextImages);
     setImage(previous => previous || url);
     setImageUrlInput('');
     setShowUrlInput(false);
     showToast('Photo added');
-    if (!productToEdit) void fillDetailsFromPhoto(url);
+    if (!productToEdit) {
+      void analyzePhotosWithAI(nextImages, 'full');
+    } else if (nextImages.length >= 2) {
+      void analyzePhotosWithAI(nextImages, 'variations-only', [url], true);
+    }
   };
 
   const removeImage = (index: number) => {
-    setUploadedImages(previous => {
-      const next = previous.filter((_, itemIndex) => itemIndex !== index);
-      if (image === previous[index]) {
-        setImage(next[0] || '');
-      }
-      return next;
-    });
+    const removedUrl = uploadedImagesRef.current[index];
+    const next = uploadedImagesRef.current.filter((_, itemIndex) => itemIndex !== index);
+    uploadedImagesRef.current = next;
+    setUploadedImages(next);
+    if (image === removedUrl) {
+      setImage(next[0] || '');
+    }
     showToast('Photo removed');
   };
   const addOption = () => setOptions(previous => [...previous, { name: '', values: [] }]);
@@ -436,11 +624,11 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
                 )}
               </div>
               <p className="mt-1 text-xs text-stone-500">
-                Upload a clear product photo to fill in its details automatically. Review the suggestions before saving.
+                Upload product photos to fill in details automatically. When multiple distinct product photos are uploaded, AI detects and adds them as variations.
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -456,15 +644,19 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
               >
                 <LinkIcon className="h-3.5 w-3.5" /> Paste Image Link
               </button>
-              {!productToEdit && uploadedImages.length > 0 && (
+              {uploadedImages.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => void fillDetailsFromPhoto(image || uploadedImages[0])}
-                  disabled={isGeneratingDetails}
+                  onClick={() => void analyzePhotosWithAI(uploadedImages, productToEdit ? 'variations-only' : 'full')}
+                  disabled={isGeneratingDetails || isProcessingPhotos}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#248da0]/30 bg-[#e6f3f5] px-3 py-2 text-xs font-bold text-[#176b84] transition hover:bg-[#d9edf0] disabled:opacity-60"
                 >
                   {isGeneratingDetails ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {isGeneratingDetails ? 'Reading photo…' : 'Fill details from photo'}
+                  {isGeneratingDetails
+                    ? (uploadedImages.length > 1 ? 'Analyzing photos…' : 'Reading photo…')
+                    : productToEdit
+                      ? 'Detect variations with AI'
+                      : (uploadedImages.length > 1 ? 'Analyze photos & variations' : 'Fill details from photo')}
                 </button>
               )}
             </div>
@@ -616,9 +808,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
                 </button>
               </div>
 
-              {isProcessingPhotos && (
-                <div className="rounded-lg bg-amber-50 p-2 text-center text-xs font-semibold text-amber-800">
-                  {isGeneratingDetails ? 'Reading product details from the photo…' : 'Uploading and optimizing photos…'}
+              {(isProcessingPhotos || isGeneratingDetails) && (
+                <div className="flex items-center justify-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-center text-xs font-semibold text-amber-900">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#B27A52]" />
+                  <span>
+                    {isGeneratingDetails
+                      ? (aiStatusText || 'AI is reading product details from the photo…')
+                      : 'Uploading and optimizing photos…'}
+                  </span>
                 </div>
               )}
             </div>
@@ -684,7 +881,18 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
                 Use this only when customers choose between sellable options. Each variation has its own price, stock, and photo; the base stock is not used for variation orders.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {uploadedImages.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => void analyzePhotosWithAI(uploadedImages, productToEdit ? 'variations-only' : 'full')}
+                  disabled={isGeneratingDetails || isProcessingPhotos}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#248da0]/30 bg-[#e6f3f5] px-3 py-1.5 text-xs font-bold text-[#176b84] hover:bg-[#d9edf0] transition disabled:opacity-60"
+                >
+                  {isGeneratingDetails ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  Detect from Photos (AI)
+                </button>
+              )}
               <button
                 type="button"
                 onClick={addManualVariant}
@@ -694,6 +902,23 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
               </button>
             </div>
           </div>
+
+          {aiVariationNotice && (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-emerald-700" />
+                <span>{aiVariationNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiVariationNotice('')}
+                aria-label="Dismiss notice"
+                className="rounded p-1 text-emerald-700 hover:bg-emerald-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-4 space-y-4">
             <div>
@@ -856,7 +1081,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
                           type="number"
                           min="0"
                           step="0.01"
-                          value={v.price}
+                          value={v.price || ''}
+                          placeholder={price > 0 ? String(price) : '0.00'}
                           onChange={(e) => {
                             const val = Number(e.target.value) || 0;
                             setVariants(prev => prev.map((item, idx) => idx === vIdx ? { ...item, price: val } : item));
