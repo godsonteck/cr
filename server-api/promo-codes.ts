@@ -54,12 +54,13 @@ function validatePromoCode(code: string, subtotal: number, promos: any[]) {
     discountAmount = matched.discountValue;
   }
 
+  const { usageCount: _usageCount, maxUsage: _maxUsage, ...publicPromo } = matched;
   return {
     valid: true,
     discountAmount,
     freeShipping: !!matched.freeShipping,
     message: `${matched.code} applied! ${matched.description || ''}`,
-    promo: matched,
+    promo: publicPromo,
   };
 }
 
@@ -71,16 +72,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const { code, active, validate, subtotal } = query;
       
       if (code && typeof code === 'string') {
-        const [promo] = await db.select().from(promoCodes).where(eq(promoCodes.code, code.toUpperCase())).limit(1);
+        const cleanCode = code.trim().toUpperCase();
+        const isAdminReq = Boolean(req.headers.authorization);
+        let isManager = false;
+        if (isAdminReq) {
+          const adminAuth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
+          if (!adminAuth) return;
+          isManager = true;
+        }
+
+        const [promo] = await db.select().from(promoCodes).where(eq(promoCodes.code, cleanCode)).limit(1);
         if (!promo) {
           return res.status(404).json({ error: 'Promo code not found' });
         }
-        
+
         if (validate === 'true' && subtotal) {
-          const result = validatePromoCode(code, parseFloat(subtotal as string), [promo]);
+          const parsedSubtotal = parseFloat(subtotal as string);
+          if (!Number.isFinite(parsedSubtotal) || parsedSubtotal < 0) {
+            return res.status(400).json({ error: 'Invalid subtotal' });
+          }
+          const result = validatePromoCode(cleanCode, parsedSubtotal, [promo]);
           return res.status(200).json(result);
         }
-        
+
+        if (!isManager) {
+          return res.status(403).json({ error: 'Admin authorization is required to inspect promo details' });
+        }
+        res.setHeader('Cache-Control', 'private, no-store');
         return res.status(200).json(promo);
       }
 
@@ -89,6 +107,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const adminAuth = await requireAdmin(req, res);
         if (!adminAuth) return;
         if (['Super Admin', 'Store Manager'].includes(adminAuth.adminRole || '')) {
+          res.setHeader('Cache-Control', 'private, no-store');
           const conditions = [];
           if (active !== undefined) {
             conditions.push(eq(promoCodes.isActive, active === 'true'));

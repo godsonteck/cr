@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db } from '../src/database.js';
 import { orders, products, storeSettings, promoCodes, flashDeals, notifications, posPayments, inventoryMovements, auditLogs, users } from '../src/db/schema.js';
-import { eq, desc, asc, and, sql, inArray } from 'drizzle-orm';
+import { eq, desc, asc, and, sql, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from './_auth.js';
 import { getPaystackSecretKey } from './_paystack.js';
@@ -92,6 +92,11 @@ function generateOrderNumber(): string {
 
 function describeValidationError(error: z.ZodError) {
   return error.issues.map(issue => `${issue.path.join('.') || 'order'}: ${issue.message}`).join('; ');
+}
+
+function sanitizeOrderForCustomer(order: typeof orders.$inferSelect) {
+  const { adminNotes, idempotencyKey, cashierName, ...safeOrder } = order;
+  return safeOrder;
 }
 
 const paystackConfirmSchema = z.object({ orderId: z.string().uuid(), reference: z.string().min(10).max(100) });
@@ -226,7 +231,7 @@ async function reconcilePaystackOrders(req: VercelRequest, res: VercelResponse) 
   ];
   if (typeof req.query.orderId === 'string') reconciliationConditions.push(eq(orders.id, req.query.orderId));
   const staleOrders = await db.select().from(orders).where(and(...reconciliationConditions))
-    .orderBy(asc(orders.createdAt)).limit(3);
+    .orderBy(asc(orders.createdAt)).limit(25);
 
   let confirmed = 0;
   let released = 0;
@@ -282,6 +287,7 @@ async function reconcilePaystackOrders(req: VercelRequest, res: VercelResponse) 
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store');
   const { method, query, body } = req;
 
   try {
@@ -427,7 +433,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? auth.role !== 'admin' && order?.userId === auth.sub
         : order?.userId == null && order?.idempotencyKey === parsed.data.guestCheckoutKey;
       if (!order || !ownsOrder) return res.status(404).json({ error: 'Order not found.' });
-      if (order.customerReceivedAt) return res.status(200).json(order);
+      if (order.customerReceivedAt) {
+        return res.status(200).json(auth?.role === 'admin' ? order : sanitizeOrderForCustomer(order));
+      }
       if (order.status !== 'Out for Delivery' && order.status !== 'Delivered') {
         return res.status(409).json({ error: 'You can confirm receipt once your order is out for delivery.' });
       }
@@ -447,7 +455,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         message: `Customer confirmed receipt of order #${updated.orderNumber}.`,
         actionUrl: '/admin?tab=orders',
       });
-      return res.status(200).json(updated);
+      return res.status(200).json(auth?.role === 'admin' ? updated : sanitizeOrderForCustomer(updated));
     }
 
     if (method === 'POST' && query.action === 'confirm-paystack') {
@@ -464,7 +472,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!order || !ownsOrder || order.paymentMethod !== 'paystack' || order.paymentReference !== parsed.data.reference) {
         return res.status(404).json({ error: 'Order not found for this Paystack reference.' });
       }
-      if (order.paymentStatus === 'paid') return res.status(200).json(order);
+      if (order.paymentStatus === 'paid') {
+        return res.status(200).json(auth?.role === 'admin' ? order : sanitizeOrderForCustomer(order));
+      }
       if (order.paymentStatus !== 'pending') return res.status(409).json({ error: 'This order is no longer awaiting payment.' });
 
       const secretKey = getPaystackSecretKey();
@@ -503,11 +513,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
       if (confirmedOrder) {
         scheduleOrderConfirmationEmails(confirmedOrder, orderEmail);
-        return res.status(200).json(confirmedOrder);
+        return res.status(200).json(auth?.role === 'admin' ? confirmedOrder : sanitizeOrderForCustomer(confirmedOrder));
       }
 
       const [latestOrder] = await db.select().from(orders).where(eq(orders.id, order.id)).limit(1);
-      if (latestOrder?.paymentStatus === 'paid') return res.status(200).json(latestOrder);
+      if (latestOrder?.paymentStatus === 'paid') {
+        return res.status(200).json(auth?.role === 'admin' ? latestOrder : sanitizeOrderForCustomer(latestOrder));
+      }
       return res.status(409).json({ error: 'Order payment status changed. Refresh and try again.' });
     }
 
@@ -551,10 +563,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if ((isPosOrder || isPaystackPrepare) && parsed.data.idempotencyKey) {
         const [existingOrder] = await db.select().from(orders).where(eq(orders.idempotencyKey, parsed.data.idempotencyKey)).limit(1);
         if (existingOrder) {
-          if (isPaystackPrepare && (existingOrder.userId !== (auth?.sub || null))) {
-            return res.status(409).json({ error: 'This checkout key is already in use.' });
+          if (isPaystackPrepare) {
+            if (existingOrder.userId !== (auth?.sub || null)) {
+              return res.status(409).json({ error: 'This checkout key is already in use.' });
+            }
+            if (!auth && existingOrder.shippingAddress.email?.toLowerCase() !== parsed.data.shippingAddress.email?.toLowerCase()) {
+              return res.status(409).json({ error: 'This checkout key is already in use.' });
+            }
           }
-          return res.status(200).json(existingOrder);
+          return res.status(200).json(auth?.role === 'admin' ? existingOrder : sanitizeOrderForCustomer(existingOrder));
         }
       }
       if (isPosOrder && parsed.data.userId) {
@@ -711,8 +728,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (parsed.data.paymentReference) {
         const [existingOrder] = await db.select().from(orders).where(eq(orders.paymentReference, parsed.data.paymentReference.trim())).limit(1);
         if (existingOrder) {
-          if (!auth || existingOrder.userId === auth.sub) {
-            return res.status(200).json(existingOrder);
+          if (auth && (auth.role === 'admin' || existingOrder.userId === auth.sub)) {
+            return res.status(200).json(auth.role === 'admin' ? existingOrder : sanitizeOrderForCustomer(existingOrder));
           }
           return res.status(409).json({ error: 'This payment reference has already been submitted.' });
         }
@@ -867,9 +884,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         // Increment promo usage count atomically inside the transaction
         if (appliedPromoCode) {
-          await tx.update(promoCodes)
+          const [updatedPromo] = await tx.update(promoCodes)
             .set({ usageCount: sql`${promoCodes.usageCount} + 1`, updatedAt: new Date() })
-            .where(eq(promoCodes.code, appliedPromoCode));
+            .where(and(
+              eq(promoCodes.code, appliedPromoCode),
+              or(isNull(promoCodes.maxUsage), sql`${promoCodes.usageCount} < ${promoCodes.maxUsage}`),
+            ))
+            .returning({ id: promoCodes.id });
+          if (!updatedPromo) {
+            throw new Error('Promo code usage limit has been reached.');
+          }
         }
 
         if (isPosOrder) {
@@ -916,6 +940,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (isPaystackPrepare && createdOrder.userId !== (auth?.sub || null)) {
         return res.status(409).json({ error: 'This checkout key is already in use.' });
       }
+      if (isPaystackPrepare && !auth && createdOrder.shippingAddress.email?.toLowerCase() !== parsed.data.shippingAddress.email?.toLowerCase()) {
+        return res.status(409).json({ error: 'This checkout key is already in use.' });
+      }
 
       if (!transactionResult.replayed && !isPaystackPrepare) {
         await db.insert(notifications).values(orderNotificationRows(createdOrder));
@@ -941,7 +968,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ]);
       }
 
-      return res.status(transactionResult.replayed ? 200 : 201).json(newOrder);
+      return res.status(transactionResult.replayed ? 200 : 201).json(
+        auth?.role === 'admin' ? newOrder : sanitizeOrderForCustomer(newOrder),
+      );
     }
 
     if (method === 'PATCH') {
@@ -1041,7 +1070,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
       }
-      return res.status(200).json(updated);
+      return res.status(200).json(auth?.role === 'admin' ? updated : sanitizeOrderForCustomer(updated));
     }
 
     if (method === 'DELETE') {
@@ -1052,6 +1081,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const requestedId = typeof query.id === 'string' ? query.id : undefined;
+      if (!requestedId && auth.adminRole !== 'Super Admin') {
+        return res.status(403).json({ error: 'Only Super Admins can clear all orders.' });
+      }
       const result = await db.transaction(async tx => {
         const targetOrders = requestedId
           ? await tx.select().from(orders).where(eq(orders.id, requestedId)).for('update')
@@ -1104,9 +1136,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (error: any) {
     console.error('Orders API error:', error);
-    if (typeof error?.message === 'string' && /just sold out|pricing changed during checkout/i.test(error.message)) {
+    if (typeof error?.message === 'string' && /just sold out|pricing changed during checkout|usage limit has been reached/i.test(error.message)) {
       return res.status(409).json({ error: error.message });
     }
-    return res.status(500).json({ error: error?.message || 'Internal server error' });
+    return res.status(500).json({ error: 'Internal server error' });
   }
 }

@@ -53,11 +53,21 @@ export function checkRateLimit(
 }
 
 /**
- * Extract a stable client IP from Vercel request headers.
+ * Extract the most trustworthy client IP from Vercel / reverse-proxy headers.
  */
 export function getClientIp(headers: Record<string, string | string[] | undefined>): string {
-  const forwarded = headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') return forwarded.split(',')[0].trim();
-  if (Array.isArray(forwarded) && forwarded.length > 0) return forwarded[0].trim();
-  return 'unknown';
+  const pickFirst = (header: string | string[] | undefined): string | null => {
+    if (typeof header === 'string' && header.trim()) return header.split(',')[0].trim();
+    if (Array.isArray(header) && header.length > 0 && header[0].trim()) return header[0].split(',')[0].trim();
+    return null;
+  };
+
+  // Prefer platform-set edge IP headers before user-spoofable x-forwarded-for.
+  return (
+    pickFirst(headers['x-vercel-forwarded-for'])
+    || pickFirst(headers['x-real-ip'])
+    || pickFirst(headers['cf-connecting-ip'])
+    || pickFirst(headers['x-forwarded-for'])
+    || 'unknown'
+  );
 }

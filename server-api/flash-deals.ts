@@ -27,12 +27,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     if (method === 'GET') {
-      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
       const { id, active } = query;
 
       if (id && typeof id === 'string') {
         try {
-          const [deal] = await db.select().from(flashDeals).where(eq(flashDeals.id, id)).limit(1);
+          const isAdminReq = Boolean(req.headers.authorization);
+          let isManager = false;
+          if (isAdminReq) {
+            const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
+            if (!auth) return;
+            isManager = true;
+            res.setHeader('Cache-Control', 'private, no-store');
+          } else {
+            res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+          }
+          const [deal] = await db.select().from(flashDeals)
+            .where(isManager ? eq(flashDeals.id, id) : and(eq(flashDeals.id, id), eq(flashDeals.isActive, true), sql`${flashDeals.expiresAt} > NOW()`))
+            .limit(1);
           if (!deal) {
             return res.status(404).json({ error: 'Flash deal not found' });
           }
@@ -46,8 +57,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       try {
         const conditions = [] as ReturnType<typeof eq>[];
         if (active !== undefined) {
+          if (active !== 'true') {
+            res.setHeader('Cache-Control', 'private, no-store');
+            const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
+            if (!auth) return;
+          } else {
+            res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+          }
           conditions.push(eq(flashDeals.isActive, active === 'true'));
         } else {
+          res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
           conditions.push(eq(flashDeals.isActive, true));
           conditions.push(sql`${flashDeals.expiresAt} > NOW()`);
         }

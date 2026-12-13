@@ -29,6 +29,7 @@ function serializeShift(shift: typeof posShifts.$inferSelect) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager', 'Cashier']);
     if (!auth) return;

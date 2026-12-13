@@ -27,6 +27,7 @@ function roleFromRequest(role: unknown): AdminRole {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store');
   const session = await requireAdmin(req, res);
   if (!session) return;
 

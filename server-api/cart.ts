@@ -34,10 +34,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return handleWishlist(req, res);
   }
 
+  res.setHeader('Cache-Control', 'private, no-store');
   const { method, query, body, headers } = req;
 
   let userId: string | undefined;
-  const sessionId = headers['x-session-id'] as string | undefined;
+  const rawSessionId = headers['x-session-id'];
+  const sessionId = typeof rawSessionId === 'string' ? rawSessionId.trim() : undefined;
 
   if (headers.authorization) {
     const auth = await requireAuth(req, res);
@@ -45,8 +47,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     userId = auth.role === 'customer' ? auth.sub : undefined;
   }
 
-  if (!userId && !sessionId) {
-    return res.status(401).json({ error: 'Authentication required' });
+  if (!userId) {
+    if (!sessionId) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (!/^[A-Za-z0-9_-]{12,100}$/.test(sessionId)) {
+      return res.status(400).json({ error: 'Invalid session identifier' });
+    }
   }
 
   try {

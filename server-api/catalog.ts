@@ -8,9 +8,10 @@ import { requireAdmin } from './_auth.js';
 const categoryEnum = ['all', 'skincare', 'makeup', 'fragrances', 'body-care', 'beauty-tools', 'rice-grains', 'cooking-oils', 'seasoning-spices', 'beverages', 'snacks-sweets', 'household-care', 'daily-essentials', 'new-arrivals', 'best-sellers', 'offers'] as const;
 const brandCreateSchema = z.object({ name: z.string().min(1).max(100), isActive: z.boolean().default(true) });
 const brandUpdateSchema = z.object({ name: z.string().min(1).max(100).optional(), isActive: z.boolean().optional() }).partial();
-const imageStringSchema = z.string().min(1).refine((value) => value.startsWith('data:image/') || /^https?:\/\//i.test(value), {
-  message: 'Image must be a valid upload or URL',
-});
+const imageStringSchema = z.string().min(1).max(5_000_000).refine(
+  (value) => /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value) || /^https?:\/\/[^\s<>"]+$/i.test(value),
+  { message: 'Image must be a valid upload (JPG, PNG, WEBP, or GIF) or URL' },
+);
 
 const categoryCreateSchema = z.object({
   id: z.enum(categoryEnum), slug: z.string().min(1).max(100), name: z.string().min(1).max(100),

@@ -30,7 +30,50 @@ function stripPassword(user: typeof users.$inferSelect) {
   return safeUser;
 }
 
+function isAllowedCallbackUrl(rawUrl: string, req: VercelRequest): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) {
+    return false;
+  }
+
+  const isProd = process.env.VERCEL_ENV === 'production' || process.env.NODE_ENV === 'production';
+  if (!isProd && parsed.hostname.endsWith('.example.test')) {
+    return true;
+  }
+
+  const allowedOrigins = new Set<string>();
+  for (const candidate of [process.env.PUBLIC_SITE_URL, process.env.APP_URL]) {
+    if (!candidate) continue;
+    try {
+      allowedOrigins.add(new URL(candidate).origin);
+    } catch {}
+  }
+  if (process.env.VERCEL_URL) {
+    allowedOrigins.add(`https://${process.env.VERCEL_URL}`);
+  }
+  const hostHeader = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
+  if (hostHeader) {
+    allowedOrigins.add(`https://${hostHeader}`);
+    if (hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1')) {
+      allowedOrigins.add(`http://${hostHeader}`);
+    }
+  }
+
+  if (allowedOrigins.has(parsed.origin)) return true;
+  if (parsed.hostname === 'crcosmeticsgh.com' || parsed.hostname.endsWith('.crcosmeticsgh.com')) return true;
+  if (!isProd && isLocalHost) return true;
+  return allowedOrigins.size === 0 && !isProd;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store');
   const { method, query, body } = req;
 
   try {
@@ -51,13 +94,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (method === 'POST') {
-      // Rate-limit all login attempts: 10 per 15 minutes per IP
+      // Rate-limit login attempts per IP and target account
       const clientIp = getClientIp(req.headers as Record<string, string | string[] | undefined>);
       const action = typeof query.action === 'string' ? query.action : 'customer';
       const rl = checkRateLimit(`auth:${clientIp}:${action}`, 10, 15 * 60 * 1000);
       if (!rl.allowed) {
         res.setHeader('Retry-After', Math.ceil((rl.resetAt - Date.now()) / 1000).toString());
         return res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes and try again.' });
+      }
+      if (action === 'admin' || action === 'customer') {
+        const targetEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        if (targetEmail) {
+          const emailLimit = checkRateLimit(`auth-email:${action}:${targetEmail}`, action === 'admin' ? 8 : 15, 15 * 60 * 1000);
+          if (!emailLimit.allowed) {
+            res.setHeader('Retry-After', Math.ceil((emailLimit.resetAt - Date.now()) / 1000).toString());
+            return res.status(429).json({ error: 'Too many login attempts for this account. Please wait 15 minutes and try again.' });
+          }
+        }
       }
 
       if (action === 'admin') {
@@ -114,7 +167,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           role: 'admin',
           adminRole: admin.adminRole,
           adminName: admin.adminName,
-        });
+        }, '12h');
 
         return res.status(200).json({
           token,
@@ -160,6 +213,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // Strip BOM (U+FEFF) and whitespace that PowerShell stdin may inject
         const secretKey = getPaystackSecretKey();
         if (!parsed.success) return res.status(400).json({ error: 'A valid pending order is required for Paystack checkout.' });
+        if (!isAllowedCallbackUrl(parsed.data.callbackUrl, req)) {
+          return res.status(400).json({ error: 'Invalid payment callback URL.' });
+        }
         if (!secretKey) return res.status(503).json({ error: 'Paystack is not configured on the server.' });
         const [order] = await db.select().from(orders)
           .where(eq(orders.id, parsed.data.orderId))
@@ -228,6 +284,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (error: any) {
     console.error('Auth API error:', error);
-    return res.status(500).json({ error: error?.message || 'Internal server error' });
+    return res.status(500).json({ error: 'Internal server error' });
   }
 }

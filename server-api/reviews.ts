@@ -5,14 +5,24 @@ import { eq, desc, and, sql, avg, count } from 'drizzle-orm';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from './_auth.js';
 
+const safeReviewImageSchema = z.string().trim().max(2_800_000).refine(
+  value => /^https:\/\/[^\s<>"]+$/i.test(value) || /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value),
+  'Review image must be an HTTPS image URL or JPG/PNG/WEBP/GIF upload',
+);
+
 const reviewCreateSchema = z.object({
   productId: z.string().min(1),
   rating: z.number().int().min(1).max(5),
   title: z.string().max(200).optional(),
   comment: z.string().min(1),
   skinType: z.string().max(50).optional(),
-  images: z.array(z.string()).max(5).optional().default([]),
+  images: z.array(safeReviewImageSchema).max(5).optional().default([]),
 });
+
+function stripReviewUserId<T extends { userId?: string | null }>(review: T): Omit<T, 'userId'> {
+  const { userId: _omit, ...safeReview } = review;
+  return safeReview;
+}
 
 const reviewUpdateSchema = z.object({
   isApproved: z.boolean().optional(),
@@ -44,15 +54,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       if (id && typeof id === 'string') {
+        const isAdminReq = Boolean(req.headers.authorization);
+        let isModerator = false;
+        if (isAdminReq) {
+          const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
+          if (!auth) return;
+          isModerator = true;
+        }
         const [review] = await db.select().from(reviews).where(eq(reviews.id, id)).limit(1);
-        if (!review) {
+        if (!review || (!isModerator && !review.isApproved)) {
           return res.status(404).json({ error: 'Review not found' });
         }
-        return res.status(200).json(review);
+        return res.status(200).json(isModerator ? review : stripReviewUserId(review));
       }
 
       if (productId && typeof productId === 'string') {
-        if (approved === undefined || approved === 'true') {
+        let isModerator = false;
+        if (approved !== undefined && approved !== 'true') {
+          const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
+          if (!auth) return;
+          isModerator = true;
+        }
+        if (!isModerator && (approved === undefined || approved === 'true')) {
           res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
           res.removeHeader('Pragma');
           res.removeHeader('Expires');
@@ -88,7 +111,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }, { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 });
 
         return res.status(200).json({
-          reviews: results,
+          reviews: isModerator ? results : results.map(stripReviewUserId),
           stats: {
             averageRating: avgRating,
             totalReviews,
@@ -265,10 +288,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json(result.review);
       }
 
-      // If updating administrative fields (adminReply, isApproved), require admin
-      if (parsed.data.adminReply !== undefined || parsed.data.isApproved !== undefined) {
-        const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
-        if (!auth) return;
+      // All non-helpful-vote review updates require admin authorization
+      const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
+      if (!auth) return;
+      if (parsed.data.adminReply === undefined && parsed.data.isApproved === undefined) {
+        return res.status(400).json({ error: 'At least one review field is required' });
       }
 
       const updateValues: Partial<typeof reviews.$inferInsert> = { updatedAt: new Date() };

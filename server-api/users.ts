@@ -24,11 +24,11 @@ const userProfileUpdateSchema = z.object({
     .refine(
       value => {
         if (!value) return true; // empty string clears the avatar
-        if (value.startsWith('https://') || value.startsWith('http://')) return true;
-        if (value.startsWith('data:image/')) return value.length <= 5_000_000;
+        if (/^https?:\/\/[^\s<>"]+$/i.test(value)) return true;
+        if (/^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value)) return value.length <= 5_000_000;
         return false;
       },
-      'Profile picture must be an image URL or photo upload (max 5 MB)'
+      'Profile picture must be an image URL or JPG/PNG/WEBP/GIF photo upload (max 5 MB)'
     ).nullable().optional(),
   savedAddresses: z.array(z.object({
     id: z.string().optional(),
@@ -65,6 +65,7 @@ function stripPassword(user: typeof users.$inferSelect) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store');
   const { method, query, body } = req;
 
   try {
