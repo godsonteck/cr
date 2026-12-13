@@ -1001,32 +1001,77 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const deadlineMs = startedAt + 24_000;
     let activeOnlineLookup = onlineLookup;
+    let activeQualityMode: 'best' | 'fast' = qualityMode;
+    const attemptedModels: string[] = [];
+
     let attempt = await requestProductDetails(
       apiKey,
       buildBody(activeOnlineLookup),
       process.env.GEMINI_MODEL,
       [],
-      qualityMode,
+      activeQualityMode,
       deadlineMs,
     );
+    attemptedModels.push(attempt.model);
 
-    // If a model/tier rejects Google Search grounding combined with JSON schema, fall back gracefully to visual-only analysis.
+    // 1) If Google Search grounding is rejected (400) or search-quota-limited (429), retry visual-only with the same quality tier.
     if (
       activeOnlineLookup
       && !attempt.response.ok
-      && await needsSearchGroundingFallback(attempt.response)
+      && (attempt.response.status === 429 || await needsSearchGroundingFallback(attempt.response))
       && deadlineMs - Date.now() > 5_000
     ) {
-      console.warn('Google Search grounding rejected on primary attempt; falling back to visual-only analysis.');
+      console.warn(`Online lookup fallback triggered (${attempt.response.status} on ${attempt.model}); retrying without google_search.`);
       activeOnlineLookup = false;
       attempt = await requestProductDetails(
         apiKey,
         buildBody(false),
         process.env.GEMINI_MODEL,
         [],
-        qualityMode,
+        activeQualityMode,
         deadlineMs,
       );
+      if (!attemptedModels.includes(attempt.model)) attemptedModels.push(attempt.model);
+    }
+
+    // 2) If a Best Accuracy model hits 429 (e.g. model-specific limit: 0 on free tier), fall back to Fast / Lite models (e.g. GEMINI_MODEL).
+    if (
+      !attempt.response.ok
+      && attempt.response.status === 429
+      && activeQualityMode === 'best'
+      && deadlineMs - Date.now() > 5_000
+    ) {
+      console.warn(`Best mode hit 429 on ${attempt.model}; falling back to fast model candidates.`);
+      activeOnlineLookup = false;
+      activeQualityMode = 'fast';
+      attempt = await requestProductDetails(
+        apiKey,
+        buildBody(false),
+        process.env.GEMINI_MODEL,
+        attemptedModels,
+        'fast',
+        deadlineMs,
+      );
+      if (!attemptedModels.includes(attempt.model)) attemptedModels.push(attempt.model);
+    }
+
+    // 3) Final fallback across proven stable models (gemini-2.5-flash, gemini-2.5-flash-lite) if earlier candidates had per-model quota limits.
+    for (const fallbackFastModel of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+      if (!attempt.response.ok && attempt.response.status === 429 && !attemptedModels.includes(fallbackFastModel) && deadlineMs - Date.now() > 4_000) {
+        attemptedModels.push(fallbackFastModel);
+        const altAttempt = await requestProductDetails(
+          apiKey,
+          buildBody(false),
+          fallbackFastModel,
+          [],
+          'fast',
+          deadlineMs,
+        );
+        if (altAttempt.response.ok || altAttempt.response.status !== 429) {
+          attempt = altAttempt;
+          break;
+        }
+      }
     }
 
     if (!attempt.response.ok) {
@@ -1059,7 +1104,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         buildBody(activeOnlineLookup),
         process.env.GEMINI_MODEL,
         [attempt.model],
-        qualityMode,
+        activeQualityMode,
         deadlineMs,
       );
       if (retryAttempt.response.ok) {
@@ -1078,7 +1123,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       inventoryMatches,
       grounding: activeOnlineLookup ? grounding : { searched: false, queries: [], sources: [] },
       model: modelUsed,
-      qualityMode,
+      qualityMode: activeQualityMode,
       onlineLookup: activeOnlineLookup,
     });
   } catch (error) {
