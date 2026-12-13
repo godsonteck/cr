@@ -21,9 +21,24 @@ export default defineConfig(() => {
       sourcemap: false,
       rollupOptions: {
         output: {
-          manualChunks: {
-            vendor: ['react', 'react-dom', 'react-router-dom'],
-            ui: ['lucide-react', 'motion'],
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('\\node_modules\\react\\') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('\\node_modules\\react-dom\\') ||
+              id.includes('/node_modules/scheduler/') ||
+              id.includes('\\node_modules\\scheduler\\') ||
+              id.includes('/node_modules/react-router') ||
+              id.includes('\\node_modules\\react-router')
+            ) {
+              return 'vendor';
+            }
+            if (id.includes('react-helmet-async')) return 'helmet';
+            if (id.includes('lucide-react') || id.includes('motion') || id.includes('framer-motion')) {
+              return 'ui';
+            }
           },
         },
       },

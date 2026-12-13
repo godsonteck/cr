@@ -36,11 +36,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
         // Protect sensitive keys from unauthenticated callers
         if (isSensitiveSettingKey(key)) {
+          res.setHeader('Cache-Control', 'private, no-store');
           const auth = await requireAdmin(req, res);
           if (!auth) return;
           if (auth.adminRole !== 'Super Admin') {
             return res.status(403).json({ error: 'Only Super Admins can read sensitive settings' });
           }
+        } else {
+          res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
         }
         return res.status(200).json({ key: setting.key, value: setting.value });
       }
@@ -48,6 +51,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // Check if admin request
       const isAdminRequest = Boolean(req.headers.authorization);
       if (isAdminRequest) {
+        res.setHeader('Cache-Control', 'private, no-store');
         const auth = await requireAdmin(req, res);
         if (!auth) return;
         const results = await db.select().from(storeSettings);
@@ -59,6 +63,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       // Public: return store settings excluding any sensitive keys
+      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
       const allSettings = await db.select().from(storeSettings);
       const publicResults = allSettings.filter(s => !isSensitiveSettingKey(s.key));
       return res.status(200).json(publicResults);

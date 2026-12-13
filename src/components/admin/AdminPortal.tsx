@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -32,30 +32,39 @@ import { useStore } from '../../context/StoreContext';
 import { useAlert } from '../../context/AlertContext';
 import { useTheme } from '../../context/ThemeContext';
 import { AdminLoginView } from './AdminLoginView';
-import { AdminDashboard } from './screens/AdminDashboard';
-import { AdminProductsScreen } from './screens/AdminProductsScreen';
-import { AdminOrdersScreen } from './screens/AdminOrdersScreen';
-import { AdminLiveOperationsScreen } from './screens/AdminLiveOperationsScreen';
-import { AdminAccountsManagementScreen } from './screens/AdminAccountsManagementScreen';
-import { ProductModal } from './ProductModal';
-import { OrderDetailDrawer } from './components/OrderDetailDrawer';
-import { InvoicePrintModal } from './components/InvoicePrintModal';
-import { GlobalCommandPalette } from './components/GlobalCommandPalette';
-import { AdminMyProfilePanel } from './components/AdminMyProfilePanel';
-import {
-  AdminCustomersScreen,
-  AdminFlashDealsScreen,
-  AdminInventoryScreen,
-  AdminNotificationsScreen,
-  AdminPromotionsScreen,
-  AdminSettingsScreen,
-} from './screens/AdminOperationsScreens';
-import { AdminReviewsScreen } from './screens/AdminReviewsScreen';
-import { AdminAnalyticsScreen, AdminCategoriesScreen } from './screens/AdminCatalogReportsScreens';
-import { AdminPOSWorkspace } from '../../../POS/components/AdminPOSWorkspace';
-import { getGeneratedAdminNotifications } from './screens/AdminOperationsScreens';
+import { getGeneratedAdminNotifications } from './adminNotifications';
 import logoImg from '../../assets/logo-optimized.jpeg';
 import { AdminNotification, AdminSession, Product, Order, Customer } from '../../types';
+
+const AdminDashboard = lazy(() => import('./screens/AdminDashboard').then(m => ({ default: m.AdminDashboard })));
+const AdminProductsScreen = lazy(() => import('./screens/AdminProductsScreen').then(m => ({ default: m.AdminProductsScreen })));
+const AdminOrdersScreen = lazy(() => import('./screens/AdminOrdersScreen').then(m => ({ default: m.AdminOrdersScreen })));
+const AdminLiveOperationsScreen = lazy(() => import('./screens/AdminLiveOperationsScreen').then(m => ({ default: m.AdminLiveOperationsScreen })));
+const AdminAccountsManagementScreen = lazy(() => import('./screens/AdminAccountsManagementScreen').then(m => ({ default: m.AdminAccountsManagementScreen })));
+const AdminCustomersScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminCustomersScreen })));
+const AdminFlashDealsScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminFlashDealsScreen })));
+const AdminInventoryScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminInventoryScreen })));
+const AdminNotificationsScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminNotificationsScreen })));
+const AdminPromotionsScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminPromotionsScreen })));
+const AdminSettingsScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminSettingsScreen })));
+const AdminReviewsScreen = lazy(() => import('./screens/AdminReviewsScreen').then(m => ({ default: m.AdminReviewsScreen })));
+const AdminAnalyticsScreen = lazy(() => import('./screens/AdminCatalogReportsScreens').then(m => ({ default: m.AdminAnalyticsScreen })));
+const AdminCategoriesScreen = lazy(() => import('./screens/AdminCatalogReportsScreens').then(m => ({ default: m.AdminCategoriesScreen })));
+const AdminPOSWorkspace = lazy(() => import('../../../POS/components/AdminPOSWorkspace').then(m => ({ default: m.AdminPOSWorkspace })));
+const ProductModal = lazy(() => import('./ProductModal').then(m => ({ default: m.ProductModal })));
+const OrderDetailDrawer = lazy(() => import('./components/OrderDetailDrawer').then(m => ({ default: m.OrderDetailDrawer })));
+const InvoicePrintModal = lazy(() => import('./components/InvoicePrintModal').then(m => ({ default: m.InvoicePrintModal })));
+const GlobalCommandPalette = lazy(() => import('./components/GlobalCommandPalette').then(m => ({ default: m.GlobalCommandPalette })));
+const AdminMyProfilePanel = lazy(() => import('./components/AdminMyProfilePanel').then(m => ({ default: m.AdminMyProfilePanel })));
+
+const AdminTabFallback = () => (
+  <div className="flex min-h-[45vh] items-center justify-center text-stone-500">
+    <div className="flex items-center gap-2.5 text-xs font-semibold">
+      <div className="h-5 w-5 animate-spin rounded-full border-2 border-stone-200 border-t-[#B27A52]" />
+      <span>Loading workspace…</span>
+    </div>
+  </div>
+);
 
 type AdminTab =
   | 'overview'
@@ -379,7 +388,13 @@ export const AdminPortal: React.FC = () => {
   }
 
   if (currentTab === 'pos') {
-    return <div className="pos-app-frame min-h-screen bg-[#f6f7f5] px-4 py-4 text-[#171b18] dark:bg-[#151313] dark:text-stone-100"><AdminPOSWorkspace /></div>;
+    return (
+      <Suspense fallback={<AdminTabFallback />}>
+        <div className="pos-app-frame min-h-screen bg-[#f6f7f5] px-4 py-4 text-[#171b18] dark:bg-[#151313] dark:text-stone-100">
+          <AdminPOSWorkspace />
+        </div>
+      </Suspense>
+    );
   }
 
   return (
@@ -632,80 +647,91 @@ export const AdminPortal: React.FC = () => {
               tabName={tabLabels[currentTab] || currentTab}
               onReset={() => handleTabChange('overview')}
             >
-              {currentTab === 'overview' && <AdminDashboard onNavigate={handleTabChange} />}
-              {currentTab === 'live' && <AdminLiveOperationsScreen onViewOrder={handleViewOrder} />}
-              {currentTab === 'products' && (
-                <AdminProductsScreen
-                  onAddProduct={handleAddProduct}
-                  onEditProduct={handleEditProduct}
-                  onViewProduct={handleViewProduct}
-                />
-              )}
-              {currentTab === 'orders'        && <AdminOrdersScreen onViewOrder={handleViewOrder} />}
-              {currentTab === 'inventory'     && <AdminInventoryScreen onAddProduct={handleAddProduct} />}
-              {currentTab === 'customers'     && <AdminCustomersScreen />}
-              {currentTab === 'accounts'      && <AdminAccountsManagementScreen />}
-              {currentTab === 'promos'        && <AdminPromotionsScreen />}
-              {currentTab === 'flash'         && <AdminFlashDealsScreen />}
-              {currentTab === 'categories'    && <AdminCategoriesScreen />}
-              {currentTab === 'analytics'     && <AdminAnalyticsScreen />}
-              {currentTab === 'notifications' && (
-                <AdminNotificationsScreen
-                  notifications={store.adminNotifications}
-                  reviewed={reviewedNotifications}
-                  onReviewed={updateReviewedNotifications}
-                />
-              )}
-              {currentTab === 'reviews'       && <AdminReviewsScreen />}
-              {currentTab === 'settings'      && <AdminSettingsScreen />}
+              <Suspense fallback={<AdminTabFallback />}>
+                {currentTab === 'overview' && <AdminDashboard onNavigate={handleTabChange} />}
+                {currentTab === 'live' && <AdminLiveOperationsScreen onViewOrder={handleViewOrder} />}
+                {currentTab === 'products' && (
+                  <AdminProductsScreen
+                    onAddProduct={handleAddProduct}
+                    onEditProduct={handleEditProduct}
+                    onViewProduct={handleViewProduct}
+                  />
+                )}
+                {currentTab === 'orders'        && <AdminOrdersScreen onViewOrder={handleViewOrder} />}
+                {currentTab === 'inventory'     && <AdminInventoryScreen onAddProduct={handleAddProduct} />}
+                {currentTab === 'customers'     && <AdminCustomersScreen />}
+                {currentTab === 'accounts'      && <AdminAccountsManagementScreen />}
+                {currentTab === 'promos'        && <AdminPromotionsScreen />}
+                {currentTab === 'flash'         && <AdminFlashDealsScreen />}
+                {currentTab === 'categories'    && <AdminCategoriesScreen />}
+                {currentTab === 'analytics'     && <AdminAnalyticsScreen />}
+                {currentTab === 'notifications' && (
+                  <AdminNotificationsScreen
+                    notifications={store.adminNotifications}
+                    reviewed={reviewedNotifications}
+                    onReviewed={updateReviewedNotifications}
+                  />
+                )}
+                {currentTab === 'reviews'       && <AdminReviewsScreen />}
+                {currentTab === 'settings'      && <AdminSettingsScreen />}
+              </Suspense>
             </AdminTabErrorBoundary>
           </div>
         </div>
       </div>
 
       {/* Modals & Drawers */}
-      <ProductModal
-        isOpen={productModalOpen}
-        onClose={() => setProductModalOpen(false)}
-        productToEdit={productToEdit}
-        onSelectExistingProduct={(existing) => setProductToEdit(existing)}
-      />
-      <OrderDetailDrawer
-        order={selectedOrder}
-        isOpen={!!selectedOrder}
-        onClose={() => setSelectedOrderId(null)}
-        onUpdateStatus={(orderId, status, riderInfo, estimatedDeliveryTime, adminNote) => store.updateOrderStatus(orderId, status, riderInfo, estimatedDeliveryTime, adminNote)}
-        onUpdatePayment={(orderId, paymentStatus) => store.updatePaymentStatus(orderId, paymentStatus)}
-        onDeleteOrder={(orderId) => store.deleteOrder(orderId)}
-        onPrintReceipt={(order) => setOrderToPrint(order)}
-      />
-      <InvoicePrintModal
-        order={orderToPrint}
-        storeSettings={store.storeSettings}
-        isOpen={!!orderToPrint}
-        onClose={() => setOrderToPrint(null)}
-      />
-      {searchOpen && (
-        <GlobalCommandPalette
-          isOpen={searchOpen}
-          onClose={() => { setSearchOpen(false); setSearchQuery(''); }}
-          products={store.products}
-          orders={store.orders}
-          customers={derivedCustomers}
-          onSelectProduct={handleEditProduct}
-          onSelectOrder={handleViewOrder}
-          onSelectCustomer={() => handleTabChange('customers')}
-          onNavigateTab={(tabId) => {
-            if (tabId === 'products-new') handleAddProduct();
-            else handleTabChange(tabId as AdminTab);
-          }}
-        />
-      )}
-
-      <AdminMyProfilePanel
-        isOpen={profilePanelOpen}
-        onClose={() => setProfilePanelOpen(false)}
-      />
+      <Suspense fallback={null}>
+        {productModalOpen && (
+          <ProductModal
+            isOpen={productModalOpen}
+            onClose={() => setProductModalOpen(false)}
+            productToEdit={productToEdit}
+            onSelectExistingProduct={(existing) => setProductToEdit(existing)}
+          />
+        )}
+        {selectedOrder && (
+          <OrderDetailDrawer
+            order={selectedOrder}
+            isOpen={!!selectedOrder}
+            onClose={() => setSelectedOrderId(null)}
+            onUpdateStatus={(orderId, status, riderInfo, estimatedDeliveryTime, adminNote) => store.updateOrderStatus(orderId, status, riderInfo, estimatedDeliveryTime, adminNote)}
+            onUpdatePayment={(orderId, paymentStatus) => store.updatePaymentStatus(orderId, paymentStatus)}
+            onDeleteOrder={(orderId) => store.deleteOrder(orderId)}
+            onPrintReceipt={(order) => setOrderToPrint(order)}
+          />
+        )}
+        {orderToPrint && (
+          <InvoicePrintModal
+            order={orderToPrint}
+            storeSettings={store.storeSettings}
+            isOpen={!!orderToPrint}
+            onClose={() => setOrderToPrint(null)}
+          />
+        )}
+        {searchOpen && (
+          <GlobalCommandPalette
+            isOpen={searchOpen}
+            onClose={() => { setSearchOpen(false); setSearchQuery(''); }}
+            products={store.products}
+            orders={store.orders}
+            customers={derivedCustomers}
+            onSelectProduct={handleEditProduct}
+            onSelectOrder={handleViewOrder}
+            onSelectCustomer={() => handleTabChange('customers')}
+            onNavigateTab={(tabId) => {
+              if (tabId === 'products-new') handleAddProduct();
+              else handleTabChange(tabId as AdminTab);
+            }}
+          />
+        )}
+        {profilePanelOpen && (
+          <AdminMyProfilePanel
+            isOpen={profilePanelOpen}
+            onClose={() => setProfilePanelOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {/* Mobile Sidebar Overlay */}
       {sidebarOpen && (

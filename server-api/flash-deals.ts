@@ -27,6 +27,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     if (method === 'GET') {
+      res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
       const { id, active } = query;
 
       if (id && typeof id === 'string') {

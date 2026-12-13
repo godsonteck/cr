@@ -33,6 +33,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { method, query, body } = req;
   try {
     if (method === 'GET') {
+      res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
       if (resource === 'brands') {
         const { id, active } = query;
         if (id && typeof id === 'string') {

@@ -9,7 +9,7 @@ import { PageSkeleton, StorefrontSkeleton } from './components/common/LoadingSta
 // Components
 import { Header } from './components/common/Header';
 import { Footer } from './components/common/Footer';
-import { HomePage } from './components/home/DepartmentStorefronts';
+const HomePage = lazy(() => import('./components/home/DepartmentStorefronts').then(module => ({ default: module.HomePage })));
 const BeautyDepartmentPage = lazy(() => import('./components/home/DepartmentPages').then(module => ({ default: module.BeautyDepartmentPage })));
 const GroceryDepartmentPage = lazy(() => import('./components/home/DepartmentPages').then(module => ({ default: module.GroceryDepartmentPage })));
 

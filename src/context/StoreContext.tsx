@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   Product,
   CategoryConfig,
@@ -14,14 +14,14 @@ import {
   AdminNotification,
 } from '../types';
 import { api } from '../lib/api';
-import { CATEGORIES_CONFIG, BRANDS_LIST, PRODUCTS } from '../data/products';
+import { CATEGORIES_CONFIG, BRANDS_LIST } from '../data/products';
 import { isRenderableProductImage, productImageUrls } from '../lib/productImages';
 
 interface StoreContextType {
   products: Product[];
   loading: boolean;
   error: string | null;
-  fetchProducts: (params?: { category?: string; department?: string; published?: boolean; includeUnpublished?: boolean }) => Promise<void>;
+  fetchProducts: (params?: { category?: string; department?: string; published?: boolean; includeUnpublished?: boolean; silent?: boolean }) => Promise<void>;
   addProduct: (product: Omit<Product, 'id'>) => Promise<Product>;
   updateProduct: (id: string, updates: Partial<Product>) => Promise<void>;
   deleteProduct: (id: string) => Promise<void>;
@@ -255,8 +255,6 @@ const clearUnverifiedReviewStats = (product: Product): Product => ({
   reviewCount: 0,
 });
 
-const FALLBACK_PRODUCTS: Product[] = PRODUCTS.map(normalizeProduct);
-
 const INITIAL_SEED_PROMOS: PromoCode[] = [];
 
 const INITIAL_SEED_FLASH_DEALS: FlashDeal[] = [];
@@ -462,8 +460,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, []);
 
-  const fetchProducts = useCallback(async (params?: { category?: string; department?: string; published?: boolean; includeUnpublished?: boolean }) => {
-    setLoading(true);
+  const lastProductsFetchRef = useRef(0);
+
+  const fetchProducts = useCallback(async (params?: { category?: string; department?: string; published?: boolean; includeUnpublished?: boolean; silent?: boolean }) => {
+    if (!params?.silent) setLoading(true);
     setError(null);
     try {
       const query = new URLSearchParams();
@@ -475,17 +475,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (shouldIncludeUnpublished) query.set('includeUnpublished', 'true');
       query.set('limit', '500');
       const data = await api.get<{ products: Product[] }>(`/products?${query}`, shouldIncludeUnpublished ? undefined : null);
+      lastProductsFetchRef.current = Date.now();
       if (data && Array.isArray(data.products)) {
         setProducts(data.products.map(normalizeProduct));
         return;
       }
-      setProducts([]);
+      if (!params?.silent) setProducts([]);
     } catch (e: any) {
-      setProducts([]);
+      if (!params?.silent) setProducts([]);
       setError('Failed to load products from server.');
       throw e;
     } finally {
-      setLoading(false);
+      if (!params?.silent) setLoading(false);
     }
   }, []);
 
@@ -559,14 +560,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const fetchSettings = useCallback(async () => {
     setLoadingSettings(true);
     try {
-      console.log('Fetching settings from API...');
-      const data = await api.get<StoreSettingsRow[]>('/settings');
-      console.log('Settings API response:', data);
-      
+      const adminToken = localStorage.getItem('admin_auth_token');
+      const data = await api.get<StoreSettingsRow[]>('/settings', adminToken ? adminToken : null);
       if (data && Array.isArray(data) && data.length > 0) {
         const settings = data.reduce((acc, s) => {
           let value = s.value;
-          // If value is a string that looks like JSON, parse it
           if (typeof value === 'string') {
             try {
               value = JSON.parse(value);
@@ -576,11 +574,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
           return { ...acc, [s.key]: value };
         }, {} as StoreSettings);
-        
-        console.log('Parsed settings:', settings);
         setStoreSettings(prev => ({ ...prev, ...normalizeStoreSettings(settings) }));
-      } else {
-        console.log('No settings returned from API');
       }
     } catch (e: any) {
       console.error('Failed to load store settings:', e);
@@ -677,8 +671,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const refreshVisibleCatalog = () => {
       // The admin portal owns its own operations sync; public catalog data changes infrequently.
       if (window.location.pathname.startsWith('/admin')) return;
-      if (document.visibilityState === 'visible') {
-        void fetchProducts({ published: true });
+      if (document.visibilityState === 'visible' && Date.now() - lastProductsFetchRef.current >= 60_000) {
+        void fetchProducts({ published: true, silent: true });
       }
     };
 
