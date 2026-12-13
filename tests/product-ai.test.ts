@@ -7,9 +7,11 @@ process.env.JWT_SECRET = 'product-ai-test-secret-with-at-least-32-characters';
 const {
   buildGeminiRequestBody,
   createPrompt,
+  extractGroundingInfo,
   getBestAccuracyModelCandidates,
   getImageModelCandidates,
   isGeneralPurposeFlashModel,
+  needsSearchGroundingFallback,
   parseModelText,
   requestProductDetails,
 } = await import('../server-api/product-ai.js');
@@ -429,4 +431,56 @@ test('findInventoryMatches detects exact products and existing product lines wit
     { excludeProductId: 'prod-1' },
   );
   assert.equal(excluded.length, 0);
+});
+
+test('buildGeminiRequestBody includes google_search tool when onlineLookup is enabled', () => {
+  const withSearch = JSON.parse(buildGeminiRequestBody(
+    [{ mimeType: 'image/jpeg', data: 'abc' }],
+    1,
+    ['CeraVe'],
+    true,
+  ));
+  assert.deepEqual(withSearch.tools, [{ google_search: {} }]);
+  assert.match(withSearch.contents[0].parts[0].text, /ONLINE PRODUCT VERIFICATION/);
+
+  const withoutSearch = JSON.parse(buildGeminiRequestBody(
+    [{ mimeType: 'image/jpeg', data: 'abc' }],
+    1,
+    ['CeraVe'],
+    false,
+  ));
+  assert.equal(withoutSearch.tools, undefined);
+});
+
+test('extractGroundingInfo deduplicates queries and filters only https source URLs', () => {
+  const grounding = extractGroundingInfo({
+    candidates: [{
+      groundingMetadata: {
+        webSearchQueries: ['CeraVe SA Smoothing Cleanser ingredients', 'CeraVe SA Smoothing Cleanser ingredients'],
+        groundingChunks: [
+          { web: { uri: 'https://www.cerave.com/skincare/cleansers/sa-smoothing-cleanser', title: 'CeraVe Official' } },
+          { web: { uri: 'http://insecure.example.com/item', title: 'Insecure' } },
+          { web: { uri: 'https://www.cerave.com/skincare/cleansers/sa-smoothing-cleanser', title: 'Duplicate' } },
+        ],
+      },
+    }],
+  });
+
+  assert.equal(grounding.searched, true);
+  assert.deepEqual(grounding.queries, ['CeraVe SA Smoothing Cleanser ingredients']);
+  assert.deepEqual(grounding.sources, [
+    { title: 'CeraVe Official', url: 'https://www.cerave.com/skincare/cleansers/sa-smoothing-cleanser' },
+  ]);
+});
+
+test('needsSearchGroundingFallback detects google_search tool errors cleanly', async () => {
+  const unsupportedTool = new Response(JSON.stringify({
+    error: { message: 'Tool use with response mime type: application/json is unsupported for google_search.' },
+  }), { status: 400 });
+  const unrelatedError = new Response(JSON.stringify({
+    error: { message: 'Invalid image bytes.' },
+  }), { status: 400 });
+
+  assert.equal(await needsSearchGroundingFallback(unsupportedTool), true);
+  assert.equal(await needsSearchGroundingFallback(unrelatedError), false);
 });

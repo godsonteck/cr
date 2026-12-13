@@ -4,7 +4,7 @@ import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
 import { isValidProductImageUrl, uploadImageToR2 } from '../../lib/r2Upload';
 import { findInventoryMatches, type InventoryMatchResult } from '../../lib/inventoryMatch';
-import { AlertTriangle, ArrowRight, Check, Layers, Link as LinkIcon, Image as ImageIcon, Plus, RefreshCw, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Globe, Layers, Link as LinkIcon, Image as ImageIcon, Plus, RefreshCw, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { api } from '../../lib/api';
 
 interface ProductModalProps {
@@ -119,7 +119,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
   const [discountBadge, setDiscountBadge] = useState(''); const [unit, setUnit] = useState(''); const [barcode, setBarcode] = useState(''); const [serialNumber, setSerialNumber] = useState(''); const [image, setImage] = useState(''); const [uploadedImages, setUploadedImages] = useState<string[]>([]); const [isDragging, setIsDragging] = useState(false); const fileInputRef = useRef<HTMLInputElement>(null);
   const [imageUrlInput, setImageUrlInput] = useState(''); const [showUrlInput, setShowUrlInput] = useState(false); const [isProcessingPhotos, setIsProcessingPhotos] = useState(false); const [isGeneratingDetails, setIsGeneratingDetails] = useState(false);
   const [qualityMode, setQualityMode] = useState<'best' | 'fast'>('best');
+  const [onlineLookup, setOnlineLookup] = useState(true);
   const [aiStatusText, setAiStatusText] = useState(''); const [aiVariationNotice, setAiVariationNotice] = useState('');
+  const [aiGroundingSources, setAiGroundingSources] = useState<Array<{ title: string; url: string }>>([]);
   const [serverInventoryMatches, setServerInventoryMatches] = useState<InventoryMatchResult[]>([]);
   const [dismissedMatchIds, setDismissedMatchIds] = useState<string[]>([]);
   const uploadedImagesRef = useRef<string[]>([]); const aiRequestSeqRef = useRef(0);
@@ -137,6 +139,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
     aiRequestSeqRef.current += 1;
     setAiStatusText('');
     setAiVariationNotice('');
+    setAiGroundingSources([]);
     setServerInventoryMatches([]);
     setDismissedMatchIds([]);
     if (productToEdit) {
@@ -252,8 +255,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
     setIsGeneratingDetails(true);
     setAiStatusText(
       cleanUrls.length > 1
-        ? `AI (${qualityMode === 'best' ? 'Best Accuracy' : 'Fast'}) is inspecting ${cleanUrls.length} photos to fill details, detect variations & check inventory…`
-        : `AI (${qualityMode === 'best' ? 'Best Accuracy' : 'Fast'}) is reading product details & checking inventory…`,
+        ? `AI (${qualityMode === 'best' ? 'Best Accuracy' : 'Fast'}${onlineLookup ? ' + Web Verify' : ''}) is inspecting ${cleanUrls.length} photos to fill details, detect variations & check inventory…`
+        : `AI (${qualityMode === 'best' ? 'Best Accuracy' : 'Fast'}${onlineLookup ? ' + Web Verify' : ''}) is reading product details${onlineLookup ? ', verifying online' : ''} & checking inventory…`,
     );
 
     try {
@@ -261,6 +264,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
       const basePayload = {
         knownBrands,
         qualityMode,
+        onlineLookup,
         ...(productToEdit?.id ? { excludeProductId: productToEdit.id } : {}),
       };
       const payload = cleanUrls.length === 1
@@ -269,12 +273,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
       const response = await api.post<{
         details: ProductImageSuggestion;
         inventoryMatches?: InventoryMatchResult[];
+        grounding?: { searched: boolean; queries: string[]; sources: Array<{ title: string; url: string }> };
       }>('/product-ai', payload);
       if (aiRequestSeqRef.current !== requestId) return;
 
       const suggestion = response.details;
       if (!suggestion?.name?.trim()) throw new Error('Could not read the product name. Please enter it manually.');
       setServerInventoryMatches(response.inventoryMatches || []);
+      setAiGroundingSources(response.grounding?.sources || []);
       setDismissedMatchIds([]);
 
       if (mode === 'full') {
@@ -764,6 +770,20 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
               </div>
               <button
                 type="button"
+                onClick={() => setOnlineLookup(prev => !prev)}
+                aria-pressed={onlineLookup}
+                title="Look up official ingredients, usage directions, and details online via Google Search"
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                  onlineLookup
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'border-stone-200 bg-white text-stone-500 hover:text-stone-800'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {onlineLookup ? 'Web Verify: On' : 'Web Verify: Off'}
+              </button>
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isProcessingPhotos}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E1719] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#33282C] transition shadow-xs"
@@ -949,6 +969,26 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
                       ? (aiStatusText || 'AI is reading product details from the photo…')
                       : 'Uploading and optimizing photos…'}
                   </span>
+                </div>
+              )}
+
+              {aiGroundingSources.length > 0 && !isGeneratingDetails && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900">
+                  <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+                    <Globe className="h-3.5 w-3.5" /> Verified online:
+                  </span>
+                  {aiGroundingSources.map(source => (
+                    <a
+                      key={source.url}
+                      href={source.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-md border border-emerald-200 bg-white px-2 py-0.5 font-semibold text-emerald-800 hover:bg-emerald-100 transition truncate max-w-[220px]"
+                      title={source.url}
+                    >
+                      {source.title}
+                    </a>
+                  ))}
                 </div>
               )}
             </div>
