@@ -1,12 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Product, CategoryConfig, CategoryType, DepartmentType, ProductOption, ProductVariant } from '../../types';
 import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
 import { isValidProductImageUrl, uploadImageToR2 } from '../../lib/r2Upload';
-import { Check, Layers, Link as LinkIcon, Image as ImageIcon, Plus, RefreshCw, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { findInventoryMatches, type InventoryMatchResult } from '../../lib/inventoryMatch';
+import { AlertTriangle, ArrowRight, Check, Layers, Link as LinkIcon, Image as ImageIcon, Plus, RefreshCw, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { api } from '../../lib/api';
 
-interface ProductModalProps { isOpen: boolean; onClose: () => void; productToEdit?: Product | null; }
+interface ProductModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  productToEdit?: Product | null;
+  onSelectExistingProduct?: (product: Product) => void;
+}
 type VariantDraft = ProductVariant & { optionValues: Record<string, string> };
 type ProductVariationSuggestion = {
   name: string;
@@ -103,8 +109,8 @@ const RichVariationDescription: React.FC<{ value: string; onChange: (value: stri
   return <div className="rounded-lg border border-stone-300 bg-white focus-within:border-[#B27A52] focus-within:ring-2 focus-within:ring-[#B27A52]/15"><div className="flex flex-wrap gap-1 border-b border-stone-200 bg-stone-50 p-1.5">{tools.map(([labelText, command, commandValue]) => <button key={labelText} type="button" title={labelText} onMouseDown={event => event.preventDefault()} onClick={() => command === 'link' ? addLink() : run(command, commandValue)} className="rounded px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-white hover:shadow-sm">{labelText}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label={label} aria-multiline="true" data-placeholder="Write the details for this exact variation…" onInput={event => onChange(event.currentTarget.innerHTML)} className="min-h-28 p-3 text-sm leading-6 text-stone-800 outline-none empty:before:pointer-events-none empty:before:text-stone-400 empty:before:content-[attr(data-placeholder)]" /></div>;
 };
 
-export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, productToEdit }) => {
-  const { addProduct, updateProduct, brands, addBrand, deleteBrand, categories: storeCategories, addCategory, deleteCategory } = useStore();
+export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, productToEdit, onSelectExistingProduct }) => {
+  const { products, addProduct, updateProduct, brands, addBrand, deleteBrand, categories: storeCategories, addCategory, deleteCategory } = useStore();
   const { showToast } = useToast();
   const [name, setName] = useState(''); const [department, setDepartment] = useState<DepartmentType>('beauty');
   const [brand, setBrand] = useState(''); const [newBrandInput, setNewBrandInput] = useState(''); const [category, setCategory] = useState<CategoryType>('skincare');
@@ -112,8 +118,12 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
   const [catalogOpen, setCatalogOpen] = useState(false); const [newBrandName, setNewBrandName] = useState(''); const [newCategoryId, setNewCategoryId] = useState(''); const [newCategoryName, setNewCategoryName] = useState(''); const [newCategoryImage, setNewCategoryImage] = useState('');
   const [discountBadge, setDiscountBadge] = useState(''); const [unit, setUnit] = useState(''); const [barcode, setBarcode] = useState(''); const [serialNumber, setSerialNumber] = useState(''); const [image, setImage] = useState(''); const [uploadedImages, setUploadedImages] = useState<string[]>([]); const [isDragging, setIsDragging] = useState(false); const fileInputRef = useRef<HTMLInputElement>(null);
   const [imageUrlInput, setImageUrlInput] = useState(''); const [showUrlInput, setShowUrlInput] = useState(false); const [isProcessingPhotos, setIsProcessingPhotos] = useState(false); const [isGeneratingDetails, setIsGeneratingDetails] = useState(false);
+  const [qualityMode, setQualityMode] = useState<'best' | 'fast'>('best');
   const [aiStatusText, setAiStatusText] = useState(''); const [aiVariationNotice, setAiVariationNotice] = useState('');
+  const [serverInventoryMatches, setServerInventoryMatches] = useState<InventoryMatchResult[]>([]);
+  const [dismissedMatchIds, setDismissedMatchIds] = useState<string[]>([]);
   const uploadedImagesRef = useRef<string[]>([]); const aiRequestSeqRef = useRef(0);
+  const pendingMergeRef = useRef<{ targetProductId: string; images: string[]; variants: VariantDraft[]; options: ProductOption[] } | null>(null);
   const [description, setDescription] = useState(''); const [highlights, setHighlights] = useState<string[]>([]); const [badge, setBadge] = useState<Product['badge']>(); const [inStock, setInStock] = useState(true); const [isPublished, setIsPublished] = useState(true); const [stockCount, setStockCount] = useState(2);
   const [seoTitle, setSeoTitle] = useState(''); const [seoDescription, setSeoDescription] = useState(''); const [seoSlug, setSeoSlug] = useState('');
   const [options, setOptions] = useState<ProductOption[]>([]); const [variants, setVariants] = useState<VariantDraft[]>([]); const [origin, setOrigin] = useState(''); const [howToUse, setHowToUse] = useState(''); const [ingredients, setIngredients] = useState(''); const [benefits, setBenefits] = useState(''); const [isSaving, setIsSaving] = useState(false);
@@ -127,12 +137,43 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
     aiRequestSeqRef.current += 1;
     setAiStatusText('');
     setAiVariationNotice('');
+    setServerInventoryMatches([]);
+    setDismissedMatchIds([]);
     if (productToEdit) {
       const product = productToEdit;
-      const initialImages = product.images?.length ? product.images : product.image ? [product.image] : [];
-      uploadedImagesRef.current = initialImages;
-      setName(product.name); setDepartment(product.department || 'beauty'); setBrand(product.brand); setCategory(product.category); setCategoryLabel(product.categoryLabel || ''); setSeoTitle(product.seoTitle || ''); setSeoDescription(product.seoDescription || ''); setSeoSlug(product.seoSlug || ''); setPrice(product.price); setWholesalePrice(product.wholesalePrice); setDeliveryPrice(product.deliveryPrice); setOriginalPrice(product.originalPrice); setDiscountBadge(product.discountBadge || ''); setUnit(product.unit || ''); setBarcode(product.barcode || ''); setSerialNumber(product.serialNumber || ''); setImage(product.image || ''); setUploadedImages(initialImages); setDescription(product.description); setHighlights(product.highlights || []); setBadge(product.badge); setInStock(product.inStock); setIsPublished(product.isPublished !== false); setStockCount(product.stockCount || 0); setOptions(product.options || []); setVariants((product.variants || []).map(variant => ({ ...variant, description: variant.description || '', optionValues: variant.options || {} }))); setOrigin(product.origin || ''); setHowToUse(product.details?.howToUse || ''); setIngredients(product.details?.ingredients || ''); setBenefits(product.details?.benefits || ''); setIsGeneratingDetails(false);
+      const baseImages = product.images?.length ? product.images : product.image ? [product.image] : [];
+      const baseVariants: VariantDraft[] = (product.variants || []).map(variant => ({
+        ...variant,
+        description: variant.description || '',
+        optionValues: variant.options || {},
+      }));
+      let mergedImages = baseImages;
+      let mergedOptions = product.options || [];
+      let mergedVariants = baseVariants;
+
+      const pendingMerge = pendingMergeRef.current;
+      if (pendingMerge && pendingMerge.targetProductId === product.id) {
+        pendingMergeRef.current = null;
+        mergedImages = Array.from(new Set([...baseImages, ...pendingMerge.images]));
+        const existingImgSet = new Set(baseVariants.map(v => v.image).filter(Boolean));
+        const existingNameSet = new Set(baseVariants.map(v => v.name.trim().toLowerCase()));
+        const additions = pendingMerge.variants
+          .filter(v => !(v.image && existingImgSet.has(v.image)) && !existingNameSet.has(v.name.trim().toLowerCase()))
+          .map(v => ({
+            ...v,
+            price: v.price > 0 ? v.price : product.price,
+          }));
+        if (additions.length > 0) {
+          mergedVariants = [...baseVariants, ...additions];
+          mergedOptions = mergeProductOptions(mergedOptions, pendingMerge.options);
+          setAiVariationNotice(`Merged ${additions.length} new variation${additions.length === 1 ? '' : 's'} into "${product.name}". Review prices and stock, then save.`);
+        }
+      }
+
+      uploadedImagesRef.current = mergedImages;
+      setName(product.name); setDepartment(product.department || 'beauty'); setBrand(product.brand); setCategory(product.category); setCategoryLabel(product.categoryLabel || ''); setSeoTitle(product.seoTitle || ''); setSeoDescription(product.seoDescription || ''); setSeoSlug(product.seoSlug || ''); setPrice(product.price); setWholesalePrice(product.wholesalePrice); setDeliveryPrice(product.deliveryPrice); setOriginalPrice(product.originalPrice); setDiscountBadge(product.discountBadge || ''); setUnit(product.unit || ''); setBarcode(product.barcode || ''); setSerialNumber(product.serialNumber || ''); setImage(product.image || mergedImages[0] || ''); setUploadedImages(mergedImages); setDescription(product.description); setHighlights(product.highlights || []); setBadge(product.badge); setInStock(product.inStock); setIsPublished(product.isPublished !== false); setStockCount(product.stockCount || 0); setOptions(mergedOptions); setVariants(mergedVariants); setOrigin(product.origin || ''); setHowToUse(product.details?.howToUse || ''); setIngredients(product.details?.ingredients || ''); setBenefits(product.details?.benefits || ''); setIsGeneratingDetails(false);
     } else {
+      pendingMergeRef.current = null;
       uploadedImagesRef.current = [];
       setName(''); setDepartment('beauty'); setBrand(''); setNewBrandInput(''); setNewBrandName(''); setCategory('skincare'); setCategoryLabel(''); setSeoTitle(''); setSeoDescription(''); setSeoSlug(''); setPrice(0); setWholesalePrice(undefined); setDeliveryPrice(undefined); setOriginalPrice(undefined); setDiscountBadge(''); setUnit(''); setBarcode(''); setSerialNumber(''); setImage(''); setUploadedImages([]); setDescription(''); setHighlights([]); setBadge(undefined); setInStock(true); setIsPublished(true); setStockCount(2); setOptions([]); setVariants([]); setOrigin(''); setHowToUse(''); setIngredients(''); setBenefits(''); setIsGeneratingDetails(false);
     }
@@ -140,6 +181,55 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
 
   const variantStockTotal = variants.reduce((total, variant) => total + Math.max(0, Number(variant.stockCount ?? 0) || 0), 0);
   const usesVariations = variants.length > 0;
+
+  const activeInventoryMatches = useMemo(() => {
+    const resolvedBrand = brand === '__NEW__' ? newBrandInput.trim() : brand;
+    const localMatches = name.trim().length >= 3
+      ? findInventoryMatches(
+          {
+            name,
+            brand: resolvedBrand,
+            unit,
+            category,
+            variations: variants.map(v => ({ name: v.name })),
+          },
+          products,
+          { excludeProductId: productToEdit?.id, limit: 3 },
+        )
+      : [];
+
+    const byId = new Map<string, InventoryMatchResult>();
+    for (const match of [...serverInventoryMatches, ...localMatches]) {
+      if (match.productId === productToEdit?.id) continue;
+      if (dismissedMatchIds.includes(match.productId)) continue;
+      const existing = byId.get(match.productId);
+      if (!existing || match.score > existing.score) {
+        byId.set(match.productId, match);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.score - a.score).slice(0, 2);
+  }, [brand, newBrandInput, name, unit, category, variants, products, productToEdit?.id, serverInventoryMatches, dismissedMatchIds]);
+
+  const switchToExistingInventoryProduct = (match: InventoryMatchResult, mergeCurrentDraft: boolean) => {
+    const targetProduct = products.find(p => p.id === match.productId);
+    if (!targetProduct || !onSelectExistingProduct) return;
+    if (mergeCurrentDraft) {
+      pendingMergeRef.current = {
+        targetProductId: targetProduct.id,
+        images: uploadedImagesRef.current,
+        variants,
+        options,
+      };
+    } else {
+      pendingMergeRef.current = null;
+    }
+    onSelectExistingProduct(targetProduct);
+    showToast(
+      mergeCurrentDraft
+        ? `Opened "${targetProduct.name}" with your newly uploaded photos & variations`
+        : `Opened existing product "${targetProduct.name}" for editing`,
+    );
+  };
 
   useEffect(() => {
     if (!usesVariations) return;
@@ -162,19 +252,30 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
     setIsGeneratingDetails(true);
     setAiStatusText(
       cleanUrls.length > 1
-        ? `AI is inspecting ${cleanUrls.length} photos to fill details & detect variations…`
-        : 'AI is reading product details from the photo…',
+        ? `AI (${qualityMode === 'best' ? 'Best Accuracy' : 'Fast'}) is inspecting ${cleanUrls.length} photos to fill details, detect variations & check inventory…`
+        : `AI (${qualityMode === 'best' ? 'Best Accuracy' : 'Fast'}) is reading product details & checking inventory…`,
     );
 
     try {
+      const knownBrands = brands.slice(0, 80);
+      const basePayload = {
+        knownBrands,
+        qualityMode,
+        ...(productToEdit?.id ? { excludeProductId: productToEdit.id } : {}),
+      };
       const payload = cleanUrls.length === 1
-        ? { imageUrl: cleanUrls[0] }
-        : { imageUrls: cleanUrls };
-      const response = await api.post<{ details: ProductImageSuggestion }>('/product-ai', payload);
+        ? { ...basePayload, imageUrl: cleanUrls[0] }
+        : { ...basePayload, imageUrls: cleanUrls };
+      const response = await api.post<{
+        details: ProductImageSuggestion;
+        inventoryMatches?: InventoryMatchResult[];
+      }>('/product-ai', payload);
       if (aiRequestSeqRef.current !== requestId) return;
 
       const suggestion = response.details;
       if (!suggestion?.name?.trim()) throw new Error('Could not read the product name. Please enter it manually.');
+      setServerInventoryMatches(response.inventoryMatches || []);
+      setDismissedMatchIds([]);
 
       if (mode === 'full') {
         setName(suggestion.name);
@@ -212,6 +313,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
         if (suggestion.primaryImageUrl && cleanUrls.includes(suggestion.primaryImageUrl)) {
           setImage(suggestion.primaryImageUrl);
         }
+      } else {
+        // Non-destructively fill only missing SEO/reference fields when enriching an existing product.
+        if (!seoTitle.trim() && suggestion.seoTitle) setSeoTitle(suggestion.seoTitle);
+        if (!seoDescription.trim() && suggestion.seoDescription) setSeoDescription(suggestion.seoDescription);
+        if (!seoSlug.trim() && suggestion.seoSlug) setSeoSlug(suggestion.seoSlug);
+        if (!howToUse.trim() && suggestion.details.howToUse) setHowToUse(suggestion.details.howToUse);
+        if (!ingredients.trim() && suggestion.details.ingredients) setIngredients(suggestion.details.ingredients);
+        if (!benefits.trim() && suggestion.details.benefits) setBenefits(suggestion.details.benefits);
       }
 
       const detectedVariations = suggestion.hasVariations && suggestion.variations?.length
@@ -629,6 +738,30 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-100 p-0.5 text-[11px] font-bold" title="Choose AI analysis mode">
+                <button
+                  type="button"
+                  onClick={() => setQualityMode('best')}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    qualityMode === 'best'
+                      ? 'bg-white text-[#176b84] shadow-xs'
+                      : 'text-stone-500 hover:text-stone-800'
+                  }`}
+                >
+                  Best Accuracy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQualityMode('fast')}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    qualityMode === 'fast'
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-500 hover:text-stone-800'
+                  }`}
+                >
+                  Fast
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -818,6 +951,103 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
                   </span>
                 </div>
               )}
+            </div>
+          )}
+
+          {activeInventoryMatches.length > 0 && (
+            <div className="mt-4 space-y-2.5 rounded-2xl border border-amber-300 bg-amber-50/95 p-4 text-xs shadow-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                  <div>
+                    <p className="font-bold text-amber-950">
+                      {activeInventoryMatches[0].matchType === 'exact'
+                        ? 'This product is already in your inventory'
+                        : activeInventoryMatches[0].matchType === 'existing-line'
+                          ? 'Matching product line found in your inventory'
+                          : 'Possible duplicate product found in your inventory'}
+                    </p>
+                    <p className="text-[11px] text-amber-800">
+                      Review the existing item below before saving a duplicate listing.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {activeInventoryMatches.map(match => {
+                  const hasNewVariationsToMerge = !productToEdit && (variants.length > 0 || uploadedImages.length > 0);
+                  return (
+                    <div
+                      key={match.productId}
+                      className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100 flex items-center justify-center">
+                          {match.image ? (
+                            <img src={match.image} alt={match.name} className="h-full w-full object-cover" />
+                          ) : (
+                            <ImageIcon className="h-4 w-4 text-stone-400" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-bold text-stone-900">{match.name}</span>
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                              match.matchType === 'exact'
+                                ? 'bg-rose-100 text-rose-800'
+                                : match.matchType === 'existing-line'
+                                  ? 'bg-[#e6f3f5] text-[#176b84]'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}>
+                              {match.matchType === 'exact'
+                                ? 'In Inventory'
+                                : match.matchType === 'existing-line'
+                                  ? 'Existing Line'
+                                  : `${Math.round(match.score * 100)}% Match`}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-stone-600">
+                            {match.brand || 'Unbranded'}{match.unit ? ` · ${match.unit}` : ''} · GH₵{match.price.toFixed(2)} · {match.stockCount} in stock
+                            {match.existingVariantCount > 0 ? ` · ${match.existingVariantCount} variation${match.existingVariantCount === 1 ? '' : 's'}` : ''}
+                          </p>
+                          <p className="mt-0.5 text-[11px] font-medium text-amber-900">{match.reason}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {onSelectExistingProduct && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => switchToExistingInventoryProduct(match, false)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-800 hover:bg-stone-50"
+                            >
+                              Open Existing <ArrowRight className="h-3 w-3" />
+                            </button>
+                            {hasNewVariationsToMerge && match.newVariantNames.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => switchToExistingInventoryProduct(match, true)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#176b84] px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#125569]"
+                              >
+                                <Sparkles className="h-3 w-3" /> Merge New Variations
+                              </button>
+                            )}
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDismissedMatchIds(prev => [...prev, match.productId])}
+                          className="rounded-lg px-2 py-1.5 text-[11px] font-semibold text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                        >
+                          Ignore
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </section>

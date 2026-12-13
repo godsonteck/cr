@@ -668,6 +668,7 @@ export const AdminPortal: React.FC = () => {
         isOpen={productModalOpen}
         onClose={() => setProductModalOpen(false)}
         productToEdit={productToEdit}
+        onSelectExistingProduct={(existing) => setProductToEdit(existing)}
       />
       <OrderDetailDrawer
         order={selectedOrder}

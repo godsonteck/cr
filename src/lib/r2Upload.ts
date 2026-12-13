@@ -17,7 +17,7 @@ async function compressImage(file: File): Promise<File> {
       const img = new Image();
       img.onerror = reject;
       img.onload = () => {
-        const MAX = 840;
+        const MAX = 1280;
         const scale = Math.min(1, MAX / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(img.width * scale);
@@ -37,7 +37,7 @@ async function compressImage(file: File): Promise<File> {
             resolve(new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }));
           },
           'image/jpeg',
-          0.78,
+          0.86,
         );
       };
       img.src = dataUrl;
