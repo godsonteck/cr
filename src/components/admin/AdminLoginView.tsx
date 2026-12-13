@@ -99,7 +99,7 @@ export const AdminLoginView: React.FC<AdminLoginProps> = ({ onSuccess, mode = 'a
                     if (error) setError(null);
                   }}
                   placeholder="Enter your admin email"
-                  className="neu-input pl-10 pr-4 py-3"
+                  className="neu-input pl-11 pr-4 py-3"
                 />
               </div>
             </div>
@@ -120,7 +120,7 @@ export const AdminLoginView: React.FC<AdminLoginProps> = ({ onSuccess, mode = 'a
                     if (error) setError(null);
                   }}
                   placeholder="Enter your admin PIN"
-                  className="neu-input pl-10 pr-11 py-3 font-mono tracking-wider"
+                  className="neu-input pl-11 pr-11 py-3 font-mono tracking-wider"
                 />
                 <button
                   type="button"
