@@ -350,6 +350,16 @@ test('renderEmailLayout escapes headings, allows safe buttons and blocks unsafe 
   });
   assert.ok(safe.includes('href="https://shop.example.com/shop"'));
   assert.ok(safe.includes('>Shop now<'));
+  assert.ok(safe.includes('<img src="https://shop.example.com/logo.jpeg"'));
+  assert.ok(safe.includes('alt="CR Cosmetics &amp; Essentials logo"'));
+});
+
+test('renderEmailLayout omits the logo when the public site URL is not configured', () => {
+  delete process.env.PUBLIC_SITE_URL;
+  delete process.env.APP_URL;
+  delete process.env.VERCEL_URL;
+  const html = renderEmailLayout({ bodyHtml: '<p>Body</p>' });
+  assert.ok(!html.includes('<img'));
 });
 
 test('absoluteUrl resolves site paths and keeps absolute URLs', () => {
@@ -431,4 +441,19 @@ test('welcomeEmail greets the new customer with a shop link', () => {
   assert.ok(html.includes('Hi Yaa,'));
   assert.ok(html.includes('https://shop.example.com/shop'));
   assert.ok(html.includes('Start shopping'));
+});
+
+test('all email templates include the hosted company logo', () => {
+  const emails = [
+    orderReceivedCustomerEmail({ order: sampleOrder, trackingUrl }),
+    orderReceivedStoreEmail(sampleOrder),
+    orderStatusUpdateEmail({ order: sampleOrder, status: 'Delivered', trackingUrl }),
+    welcomeEmail({ name: 'Yaa Asantewaa' }),
+    campaignEmail({ name: 'Ama Mensah', subject: 'Weekend offer', message: 'Hello there' }),
+    customerMessageEmail({ name: 'Kofi Boateng', subject: 'Order update', message: 'Hello there' }),
+  ];
+  for (const email of emails) {
+    assert.ok(email.html.includes('<img src="https://shop.example.com/logo.jpeg"'));
+    assert.ok(email.html.includes('alt="CR Cosmetics &amp; Essentials logo"'));
+  }
 });

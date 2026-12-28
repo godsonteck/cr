@@ -311,6 +311,16 @@ export function renderEmailLayout(options: EmailLayoutOptions): string {
   const siteLink = siteUrl
     ? `<a href="${escapeHtml(siteUrl)}" style="color:#8a5738;text-decoration:none;font-weight:700;">${escapeHtml(siteUrl.replace(/^https?:\/\//, ''))}</a>`
     : '';
+  const logoUrl = absoluteUrl('/logo.jpeg', siteUrl);
+  const hasAbsoluteLogoUrl = /^https?:\/\//i.test(logoUrl);
+  const logoImg = hasAbsoluteLogoUrl
+    ? `<img src="${escapeHtml(logoUrl)}" width="84" height="84" alt="${escapeHtml(storeName)} logo" style="display:block;width:84px;height:84px;border:0;outline:none;text-decoration:none;background:#000000;" />`
+    : '';
+  const logo = logoImg
+    ? (siteUrl
+      ? `<a href="${escapeHtml(siteUrl)}" style="text-decoration:none;">${logoImg}</a>`
+      : logoImg)
+    : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -326,7 +336,8 @@ ${preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;c
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border:1px solid #eadfd9;border-radius:18px;overflow:hidden;">
 <tr>
-<td style="background:#1e1719;padding:22px 32px;">
+<td align="center" style="background:#000000;padding:24px 32px 20px;text-align:center;">
+${logo ? `<table role="presentation" align="center" cellpadding="0" cellspacing="0" style="margin:0 auto 12px;"><tr><td align="center">${logo}</td></tr></table>` : ''}
 <p style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:19px;font-weight:700;color:#ffffff;letter-spacing:0.02em;">${escapeHtml(storeName)}</p>
 <p style="margin:5px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:10px;letter-spacing:0.22em;text-transform:uppercase;color:#d9b79d;">Beauty &amp; everyday essentials</p>
 </td>
