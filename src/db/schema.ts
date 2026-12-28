@@ -441,6 +441,58 @@ export const wishlists = pgTable('wishlists', {
   uniqueSessionProduct: uniqueIndex('wishlists_unique_session_product').on(table.sessionId, table.productId),
 }));
 
+export const emailCampaigns = pgTable('email_campaigns', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  subject: varchar('subject', { length: 200 }).notNull(),
+  previewText: varchar('preview_text', { length: 300 }),
+  bodyText: text('body_text').notNull(),
+  ctaLabel: varchar('cta_label', { length: 80 }),
+  ctaUrl: varchar('cta_url', { length: 500 }),
+  audience: varchar('audience', { length: 30 }).notNull(),
+  status: varchar('status', { length: 20 }).notNull().default('sending'),
+  totalRecipients: integer('total_recipients').notNull().default(0),
+  sentCount: integer('sent_count').notNull().default(0),
+  failedCount: integer('failed_count').notNull().default(0),
+  skippedCount: integer('skipped_count').notNull().default(0),
+  createdBy: varchar('created_by', { length: 100 }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  completedAt: timestamp('completed_at'),
+}, (table) => ({
+  createdAtIdx: index('email_campaigns_created_at_idx').on(table.createdAt),
+}));
+
+export const emailLogs = pgTable('email_logs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  campaignId: uuid('campaign_id').references(() => emailCampaigns.id, { onDelete: 'set null' }),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
+  recipient: varchar('recipient', { length: 255 }).notNull(),
+  recipientName: varchar('recipient_name', { length: 120 }),
+  subject: varchar('subject', { length: 255 }).notNull(),
+  /** order_confirmation | store_order_alert | order_update | welcome | campaign | campaign_copy | customer_message | test */
+  kind: varchar('kind', { length: 40 }).notNull(),
+  /** sent | failed | skipped */
+  status: varchar('status', { length: 20 }).notNull().default('sent'),
+  resendId: varchar('resend_id', { length: 100 }),
+  error: text('error'),
+  createdBy: varchar('created_by', { length: 100 }),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => ({
+  createdAtIdx: index('email_logs_created_at_idx').on(table.createdAt),
+  kindIdx: index('email_logs_kind_idx').on(table.kind),
+  recipientIdx: index('email_logs_recipient_idx').on(table.recipient),
+  campaignIdx: index('email_logs_campaign_id_idx').on(table.campaignId),
+}));
+
+/** Addresses that should no longer receive promotional updates / campaigns. */
+export const emailSuppressions = pgTable('email_suppressions', {
+  email: varchar('email', { length: 255 }).primaryKey(),
+  reason: varchar('reason', { length: 100 }).notNull().default('unsubscribed'),
+  source: varchar('source', { length: 50 }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const productsRelations = relations(products, ({ many }) => ({
   reviews: many(reviews),
   wishlists: many(wishlists),

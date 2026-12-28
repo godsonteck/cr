@@ -958,14 +958,11 @@ const addOrder = async (order: Order) => {
   const updateStoreSettings = async (updates: Partial<StoreSettings>) => {
     setStoreSettings(prev => ({ ...prev, ...normalizeStoreSettings(updates) }));
     try {
-      console.log('Saving settings:', updates);
       const errors: string[] = [];
       
       for (const [key, value] of Object.entries(updates)) {
         try {
-          console.log(`Saving ${key}:`, value);
-          const result = await api.post('/settings', { key, value });
-          console.log(`Successfully saved ${key}:`, result);
+          await api.post('/settings', { key, value });
         } catch (itemError: any) {
           console.error(`Failed to save ${key}:`, itemError);
           if (itemError?.status === 401 || itemError?.status === 403) {
@@ -983,9 +980,7 @@ const addOrder = async (order: Order) => {
         throw new Error(`Failed to save some settings: ${errors.join(', ')}`);
       }
       
-      console.log('Fetching settings from server...');
       await fetchSettings();
-      console.log('Settings fetched:', storeSettings);
     } catch (e: any) { 
       console.error('updateStoreSettings error:', e);
       setError(e.message || "Operation failed"); 

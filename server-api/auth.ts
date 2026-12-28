@@ -7,6 +7,7 @@ import { adminSessions, users, orders } from '../src/db/schema.js';
 import { requireAuth, signToken } from './_auth.js';
 import { getPaystackSecretKey } from './_paystack.js';
 import { checkRateLimit, getClientIp } from './_ratelimit.js';
+import { scheduleWelcomeEmail } from './_customer-emails.js';
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -195,10 +196,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         const email = googleUser.email.toLowerCase();
         let [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+        let createdNewUser = false;
         if (!user) {
           [user] = await db.insert(users).values({ email, fullName: googleUser.name || email.split('@')[0], phone: '', passwordHash: null }).returning();
+          createdNewUser = true;
         } else if (!user.isActive) {
           return res.status(403).json({ error: 'This account is blocked' });
+        }
+
+        if (createdNewUser) {
+          scheduleWelcomeEmail({ email: user.email, name: user.fullName, userId: user.id });
         }
 
         const token = signToken({ sub: user.id, email: user.email, role: 'customer', name: user.fullName });

@@ -5,8 +5,12 @@ import { eq, desc, asc, and, sql, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from './_auth.js';
 import { getPaystackSecretKey } from './_paystack.js';
-import { escapeHtml, sendEmail } from './_email.js';
-import { guestTrackingUrl, orderNotificationRows, scheduleOrderConfirmationEmails } from './_order-notifications.js';
+import {
+  orderNotificationRows,
+  scheduleOrderConfirmationEmails,
+  sendOrderConfirmationEmails,
+  sendOrderStatusUpdateEmail,
+} from './_order-notifications.js';
 import { checkRateLimit, getClientIp } from './_ratelimit.js';
 
 import { randomBytes } from 'crypto';
@@ -951,21 +955,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const newOrder = createdOrder;
 
       if (!isPaystackPrepare && !transactionResult.replayed) {
-        const customerEmail = parsed.data.shippingAddress.email?.trim().toLowerCase() || auth?.email;
-        const storeEmail = process.env.STORE_NOTIFICATION_EMAIL || process.env.EMAIL_FROM?.match(/<([^>]+)>/)?.[1];
-        const orderLink = `${process.env.PUBLIC_SITE_URL || ''}/account/orders`;
-        await Promise.all([
-          customerEmail ? sendEmail({
-            to: customerEmail,
-            subject: `Order received: ${newOrder.orderNumber}`,
-            html: `<p>Hi ${escapeHtml(parsed.data.shippingAddress.fullName)},</p><p>Thanks for your order. We received <strong>${escapeHtml(newOrder.orderNumber)}</strong> and are preparing it now.</p><p>You can track your order in your account.</p><p><a href="${escapeHtml(orderLink)}">View order</a></p>`,
-          }) : Promise.resolve(false),
-          storeEmail ? sendEmail({
-            to: storeEmail,
-            subject: `New order: ${newOrder.orderNumber}`,
-            html: `<p>A new order has been placed.</p><p><strong>${escapeHtml(newOrder.orderNumber)}</strong> from ${escapeHtml(parsed.data.shippingAddress.fullName)} for GHS ${escapeHtml(newOrder.total)}.</p>`,
-          }) : Promise.resolve(false),
-        ]);
+        // Only fall back to the signed-in email for customer checkouts; admin/POS
+        // sessions must never receive the customer's order confirmation.
+        const fallbackEmail = auth?.role === 'customer' ? auth.email : undefined;
+        await sendOrderConfirmationEmails(newOrder, {
+          fallbackEmail,
+          createdBy: auth?.role === 'admin' ? (auth.adminName || auth.name) : undefined,
+        });
       }
 
       return res.status(transactionResult.replayed ? 200 : 201).json(
@@ -1054,21 +1050,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           actionUrl: '/account/orders',
         });
       }
-      if (parsed.data.status) {
-        const customerEmail = updated.shippingAddress?.email;
-        if (customerEmail) {
-          const trackingLink = guestTrackingUrl(updated);
-          const trackingMessage = updated.userId
-            ? '<p>Open your account to view the latest delivery details.</p>'
-            : trackingLink
-              ? `<p><a href="${escapeHtml(trackingLink)}">Track your order</a></p>`
-              : '<p>Keep your order number for delivery updates.</p>';
-          await sendEmail({
-            to: customerEmail,
-            subject: `Order update: ${updated.orderNumber}`,
-            html: `<p>Your order <strong>${escapeHtml(updated.orderNumber)}</strong> is now <strong>${escapeHtml(updated.status)}</strong>.</p>${trackingMessage}`,
-          });
-        }
+      // Email the customer when the status, delivery ETA or rider details
+      // actually changed. The customer may be the account owner even if the
+      // order has no shipping email address.
+      const riderSnapshot = (value: unknown) => {
+        const info = (value || {}) as Record<string, unknown>;
+        return JSON.stringify({
+          riderName: String(info.riderName || '').trim(),
+          riderPhone: String(info.riderPhone || '').trim(),
+          riderLocation: String(info.riderLocation || '').trim(),
+          estimatedArrival: String(info.estimatedArrival || '').trim(),
+        });
+      };
+      const riderChanged = riderSnapshot(updated.riderInfo) !== riderSnapshot(existingOrder.riderInfo);
+      const etaChanged = String(updated.estimatedDeliveryTime || '').trim()
+        !== String(existingOrder.estimatedDeliveryTime || '').trim();
+      if (statusChanged || riderChanged || etaChanged) {
+        await sendOrderStatusUpdateEmail(updated, {
+          status: updated.status,
+          fallbackEmail: updated.userId ? undefined : existingOrder.shippingAddress?.email,
+          createdBy: auth.adminName || auth.name || undefined,
+        });
       }
       return res.status(200).json(auth?.role === 'admin' ? updated : sanitizeOrderForCustomer(updated));
     }

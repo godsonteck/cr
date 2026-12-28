@@ -9,6 +9,7 @@ A Vite + React storefront for beauty and grocery essentials with a secure admin 
 - Admin portal with inventory, orders, settings, and product management
 - Secure JWT authentication and admin route protection
 - Transactional order creation with stock validation
+- Resend email delivery: automatic order/welcome emails plus an admin Customer Emails center for announcements and direct messages
 - Vercel-friendly API layer and sitemap generation
 
 ## Stack
@@ -92,11 +93,52 @@ The endpoint accepts `charge.success` events, validates the `x-paystack-signatur
 
 Vercel Cron runs `/api/orders?action=reconcile` once daily at midnight UTC. Set `CRON_SECRET` in the production Vercel environment; the route verifies stale orders directly with Paystack and releases reservations only for confirmed failed, abandoned, or not-found transactions.
 
+## Customer emails with Resend
+
+Emails are sent through [Resend](https://resend.com) using its REST API (no extra npm package). Configure these environment variables in `.env.local` and in your Vercel project:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `RESEND_API_KEY` | Yes | Resend API key with **sending access** (`re_…`). A send-only key is enough. |
+| `EMAIL_FROM` | Yes | Sender shown to customers, e.g. `CR Cosmetics <orders@your-verified-domain.com>`. |
+| `STORE_NOTIFICATION_EMAIL` | Recommended | Inbox that receives new-order alerts and optional campaign copies. Defaults to the address in `EMAIL_FROM`. |
+| `EMAIL_REPLY_TO` | Optional | Reply-to address for customer emails when it differs from `EMAIL_FROM`. |
+| `EMAIL_UNSUBSCRIBE_SECRET` | Optional | Signs unsubscribe links. Defaults to `JWT_SECRET`. |
+| `PUBLIC_SITE_URL` or `APP_URL` | Recommended | Store URL used for tracking buttons, product links and unsubscribe links. |
+
+### Resend setup
+
+1. Create a Resend account and add your sending domain under **Domains**, then add the DNS records Resend shows until the domain is verified.
+2. Create an API key with sending access and set `RESEND_API_KEY`.
+3. Set `EMAIL_FROM` to an address on the verified domain.
+4. Run `npm run db:push` to create the `email_campaigns`, `email_logs` and `email_suppressions` tables, then redeploy.
+
+> **Testing note:** Resend's shared test sender `onboarding@resend.dev` only delivers to the Resend account owner's address. Order emails and campaigns to real customers require a verified domain. Without `RESEND_API_KEY`/`EMAIL_FROM`, email sending is skipped cleanly and orders still work.
+
+### Automatic emails
+
+- **Order received** — sent to the customer (with items, totals, delivery details and a tracking button) and a new-order alert to `STORE_NOTIFICATION_EMAIL` when an order is placed or a Paystack payment is confirmed.
+- **Order status updates** — sent whenever an admin changes an order's status, including delivery ETA, rider name/phone/arrival time and a tracking link.
+- **Welcome email** — sent once when a customer creates an account with email/password or signs in with Google for the first time.
+
+All transactional emails use the branded store layout. Order emails are always sent, even to customers who unsubscribed from promotional updates.
+
+### Admin Customer Emails center
+
+Open **Admin → Customer Emails** (`/admin?tab=emails`, available to Super Admins and Store Managers):
+
+- Compose an announcement, promotion or update for **All customers**, **Registered accounts**, **Customers who ordered**, **Guest buyers** or **Wholesale accounts**. `{{first_name}}` and `{{name}}` are personalized per recipient.
+- Preview the email on desktop or mobile, send a `[Test]` copy to yourself, and optionally send a copy to the store inbox.
+- Send the campaign with a confirmation step. Messages are batched through Resend (100 per request, up to 1,000 recipients per send) and every delivery is recorded in the **Delivery log**.
+- Unsubscribed addresses are stored in `email_suppressions` and automatically excluded from campaigns. Every campaign email includes a signed unsubscribe link handled publicly at `/api/emails?action=unsubscribe&token=…`.
+- Send an individual email from **Customers → Email** (or a customer's detail drawer) and from the order drawer's **Email customer** action. Direct emails use the same branded layout and are logged.
+
 ## Useful scripts
 
 - `npm run build` — TypeScript check and production build
 - `npm run lint` — strict TypeScript validation
 - `npm run test:payments` — payment lifecycle integration tests; requires `PAYMENT_TEST_DATABASE_URL` pointing to a dedicated migrated test database with `test` in its hostname/database name, or `application_name=payment-lifecycle-test`. Paystack requests are mocked and a test key is generated in-process.
+- `npm run test:email` — unit tests for the Resend client, templates, batch sending and unsubscribe tokens (Resend requests are mocked; no real emails are sent).
 - `npm run db:generate` — generate Drizzle migrations
 - `npm run db:push` — apply the idempotent, non-destructive schema migration
 - `npm run db:seed` — populate products, settings, promo codes, and admin session
@@ -139,8 +181,9 @@ Windows Smart App Control will block unsigned `.exe` installers even when the ap
 3. Set Preview and Development `DATABASE_URL` values to isolated non-production databases, and use Paystack test keys there.
 4. Set `CRON_SECRET` in Production and `PAYSTACK_SECRET_KEY` to the live key in Production only.
 5. Set `APP_URL` to your production domain such as `https://your-app.vercel.app`.
-6. Use the Supabase transaction pooler connection string for each environment's `DATABASE_URL`. Keep `prepare: false` enabled for Supabase's PgBouncer pooler.
-7. Remove any existing Preview/Development values that point to Production, then redeploy.
+6. Set `RESEND_API_KEY`, `EMAIL_FROM` (on a domain verified in Resend) and `STORE_NOTIFICATION_EMAIL` for production email delivery. Run `npm run db:push` before deploying so the email tables exist.
+7. Use the Supabase transaction pooler connection string for each environment's `DATABASE_URL`. Keep `prepare: false` enabled for Supabase's PgBouncer pooler.
+8. Remove any existing Preview/Development values that point to Production, then redeploy.
 
 Before applying the payment reference migration, check for duplicate non-null `orders.payment_reference` values and resolve any duplicates manually. The migration deliberately fails without modifying existing rows if duplicates are present. Take a database backup before applying either payment lifecycle migration.
 

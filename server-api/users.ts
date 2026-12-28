@@ -6,6 +6,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { requireAdmin, requireAuth, signToken } from './_auth.js';
 import { checkRateLimit, getClientIp } from './_ratelimit.js';
+import { scheduleWelcomeEmail } from './_customer-emails.js';
 
 
 
@@ -387,6 +388,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         role: 'customer',
         name: newUser.fullName,
       });
+
+      scheduleWelcomeEmail({ email: newUser.email, name: newUser.fullName, userId: newUser.id });
 
       return res.status(201).json({
         token,

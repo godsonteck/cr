@@ -28,6 +28,7 @@ import { useAlert } from '../../../context/AlertContext';
 import { AdminNotification, FlashDeal, PromoCode, Product, StoreSettings, Customer, Order } from '../../../types';
 import { api } from '../../../lib/api';
 import { CustomerDetailDrawer } from '../components/CustomerDetailDrawer';
+import { SendEmailModal } from '../components/SendEmailModal';
 import { getGeneratedAdminNotifications } from '../adminNotifications';
 export { getGeneratedAdminNotifications };
 import { GHANA_LOCATIONS, GHANA_REGIONS } from '../../../data/ghanaLocations';
@@ -336,6 +337,7 @@ export function AdminCustomersScreen() {
   const [loadingCustomerOrders, setLoadingCustomerOrders] = useState(false);
   const [savingNotes, setSavingNotes] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [emailTarget, setEmailTarget] = useState<{ email: string; name: string } | null>(null);
 
   const fetchCustomers = useCallback(async () => {
     setLoading(true);
@@ -571,6 +573,15 @@ export function AdminCustomersScreen() {
                       <button className={mutedButton} onClick={() => setSelectedCustomer(customer)}>
                         <Eye className="h-4 w-4" /> Details
                       </button>
+                      {customer.email && (
+                        <button
+                          className={mutedButton}
+                          onClick={() => setEmailTarget({ email: customer.email, name: customer.fullName })}
+                          title={`Email ${customer.fullName}`}
+                        >
+                          <Mail className="h-4 w-4" /> Email
+                        </button>
+                      )}
                       {hasWhatsApp && (
                         <a className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400"
                           href={waUrl} target="_blank" rel="noopener noreferrer">
@@ -636,6 +647,15 @@ export function AdminCustomersScreen() {
                       </span>
 
                       <div className="flex flex-wrap gap-2 lg:justify-end">
+                        {g.email && (
+                          <button
+                            className={mutedButton}
+                            onClick={() => setEmailTarget({ email: g.email, name: g.fullName })}
+                            title={`Email ${g.fullName}`}
+                          >
+                            <Mail className="h-4 w-4" /> Email
+                          </button>
+                        )}
                         {hasWhatsApp && (
                           <a className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400"
                             href={waUrl} target="_blank" rel="noopener noreferrer">
@@ -663,6 +683,14 @@ export function AdminCustomersScreen() {
         onToggleStatus={toggleStatus}
         togglingId={togglingId}
         storeName={store.storeSettings.storeName}
+        onEmail={(customer) => setEmailTarget({ email: customer.email, name: customer.fullName })}
+      />
+
+      <SendEmailModal
+        isOpen={Boolean(emailTarget)}
+        onClose={() => setEmailTarget(null)}
+        to={emailTarget?.email || ''}
+        recipientName={emailTarget?.name}
       />
     </div>
   );
@@ -680,6 +708,7 @@ function LiveCustomerDetailDrawer({
   onToggleStatus,
   togglingId,
   storeName,
+  onEmail,
 }: {
   customer: LiveCustomer | null;
   orders: Order[];
@@ -690,6 +719,7 @@ function LiveCustomerDetailDrawer({
   onToggleStatus: (c: LiveCustomer) => Promise<void>;
   togglingId: string | null;
   storeName?: string;
+  onEmail?: (c: LiveCustomer) => void;
 }) {
   const [notes, setNotes] = useState('');
 
@@ -866,7 +896,17 @@ function LiveCustomerDetailDrawer({
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end border-t border-stone-200 bg-stone-50 p-4 dark:border-[#2e2428] dark:bg-[#201b1a]">
+        <div className="flex items-center justify-between gap-2 border-t border-stone-200 bg-stone-50 p-4 dark:border-[#2e2428] dark:bg-[#201b1a]">
+          {customer.email && onEmail ? (
+            <button
+              type="button"
+              onClick={() => onEmail(customer)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E1719] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#33282C]"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Email customer
+            </button>
+          ) : <span />}
           <button onClick={onClose} className="rounded-xl border border-stone-300 px-4 py-2 font-bold text-stone-700 transition-colors hover:bg-stone-100 dark:border-[#2e2428] dark:text-stone-300 dark:hover:bg-[#2a2024]">
             Close
           </button>

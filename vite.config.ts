@@ -1,11 +1,61 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import JavaScriptObfuscator from 'javascript-obfuscator';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
-export default defineConfig(() => {
+const SKIP_OBFUSCATE_CHUNKS = new Set(['vendor', 'helmet', 'ui']);
+
+function obfuscateAppChunks(): Plugin {
   return {
-    plugins: [react(), tailwindcss()],
+    name: 'obfuscate-app-chunks',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      for (const item of Object.values(bundle)) {
+        if (item.type !== 'chunk' || !item.fileName.endsWith('.js')) continue;
+        if (SKIP_OBFUSCATE_CHUNKS.has(item.name)) continue;
+        if (
+          item.moduleIds.length > 0 &&
+          item.moduleIds.every((id) => id.includes('node_modules'))
+        ) {
+          continue;
+        }
+
+        const result = JavaScriptObfuscator.obfuscate(item.code, {
+          compact: true,
+          identifierNamesGenerator: 'hexadecimal',
+          ignoreImports: true,
+          renameGlobals: false,
+          selfDefending: false,
+          simplify: true,
+          sourceMap: false,
+          splitStrings: false,
+          stringArray: true,
+          stringArrayEncoding: ['base64'],
+          stringArrayRotate: true,
+          stringArrayShuffle: true,
+          stringArrayThreshold: 0.75,
+          target: 'browser',
+          transformObjectKeys: false,
+          unicodeEscapeSequence: false,
+          disableConsoleOutput: false,
+          debugProtection: false,
+          deadCodeInjection: false,
+          controlFlowFlattening: false,
+          numbersToExpressions: false,
+        });
+
+        item.code = result.getObfuscatedCode();
+      }
+    },
+  };
+}
+
+export default defineConfig(({ command }) => {
+  return {
+    plugins: [react(), tailwindcss(), obfuscateAppChunks()],
+    esbuild: command === 'build' ? { drop: ['console', 'debugger'] } : undefined,
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),

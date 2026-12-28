@@ -13,6 +13,7 @@ import {
   Flame,
   Tag,
   Bell,
+  Mail,
   MessageSquare,
   Search,
   UserCheck,
@@ -48,6 +49,7 @@ const AdminNotificationsScreen = lazy(() => import('./screens/AdminOperationsScr
 const AdminPromotionsScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminPromotionsScreen })));
 const AdminSettingsScreen = lazy(() => import('./screens/AdminOperationsScreens').then(m => ({ default: m.AdminSettingsScreen })));
 const AdminReviewsScreen = lazy(() => import('./screens/AdminReviewsScreen').then(m => ({ default: m.AdminReviewsScreen })));
+const AdminEmailsScreen = lazy(() => import('./screens/AdminEmailsScreen').then(m => ({ default: m.AdminEmailsScreen })));
 const AdminAnalyticsScreen = lazy(() => import('./screens/AdminCatalogReportsScreens').then(m => ({ default: m.AdminAnalyticsScreen })));
 const AdminCategoriesScreen = lazy(() => import('./screens/AdminCatalogReportsScreens').then(m => ({ default: m.AdminCategoriesScreen })));
 const AdminPOSWorkspace = lazy(() => import('../../../POS/components/AdminPOSWorkspace').then(m => ({ default: m.AdminPOSWorkspace })));
@@ -74,6 +76,7 @@ type AdminTab =
   | 'orders'
   | 'inventory'
   | 'customers'
+  | 'emails'
   | 'accounts'
   | 'promos'
   | 'flash'
@@ -98,6 +101,7 @@ const navItems: NavItem[] = [
   { id: 'orders',         label: 'Orders',     icon: ClipboardList,  group: 'shop'   },
   { id: 'inventory',      label: 'Stock',      icon: Truck,          group: 'shop'   },
   { id: 'customers',      label: 'Customers',  icon: Users,          group: 'shop'   },
+  { id: 'emails',         label: 'Customer Emails', icon: Mail,      group: 'shop'   },
   { id: 'promos',         label: 'Discounts',  icon: Tag,            group: 'shop'   },
   { id: 'flash',          label: 'Deals',      icon: Flame,          group: 'shop'   },
   { id: 'categories',     label: 'Categories', icon: Layers,         group: 'shop'   },
@@ -114,8 +118,8 @@ const navGroups: { key: NavItem['group']; label: string }[] = [
 ];
 
 const roleAccess: Record<AdminSession['adminRole'], AdminTab[]> = {
-  'Super Admin': ['overview', 'live', 'pos', 'products', 'orders', 'inventory', 'customers', 'promos', 'flash', 'categories', 'analytics', 'accounts', 'notifications', 'reviews', 'settings'],
-  'Store Manager': ['overview', 'live', 'pos', 'products', 'orders', 'inventory', 'customers', 'promos', 'flash', 'categories', 'analytics', 'notifications', 'reviews', 'settings'],
+  'Super Admin': ['overview', 'live', 'pos', 'products', 'orders', 'inventory', 'customers', 'emails', 'promos', 'flash', 'categories', 'analytics', 'accounts', 'notifications', 'reviews', 'settings'],
+  'Store Manager': ['overview', 'live', 'pos', 'products', 'orders', 'inventory', 'customers', 'emails', 'promos', 'flash', 'categories', 'analytics', 'notifications', 'reviews', 'settings'],
   'Inventory Dispatcher': ['overview', 'live', 'products', 'orders', 'inventory', 'notifications'],
   'Cashier': ['pos'],
 };
@@ -128,6 +132,7 @@ const tabLabels: Record<AdminTab, string> = {
   orders:        'Orders',
   inventory:     'Inventory',
   customers:     'Customers',
+  emails:        'Customer Emails',
   promos:        'Promotions',
   flash:         'Flash Deals',
   categories:    'Categories',
@@ -660,6 +665,7 @@ export const AdminPortal: React.FC = () => {
                 {currentTab === 'orders'        && <AdminOrdersScreen onViewOrder={handleViewOrder} />}
                 {currentTab === 'inventory'     && <AdminInventoryScreen onAddProduct={handleAddProduct} />}
                 {currentTab === 'customers'     && <AdminCustomersScreen />}
+                {currentTab === 'emails'        && <AdminEmailsScreen />}
                 {currentTab === 'accounts'      && <AdminAccountsManagementScreen />}
                 {currentTab === 'promos'        && <AdminPromotionsScreen />}
                 {currentTab === 'flash'         && <AdminFlashDealsScreen />}

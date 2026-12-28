@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Flame,
   Layers,
+  Mail,
   Megaphone,
   Settings2,
   Tag,
@@ -20,6 +21,7 @@ export type AdminTab =
   | 'orders'
   | 'inventory'
   | 'customers'
+  | 'emails'
   | 'promos'
   | 'flash'
   | 'categories'
@@ -45,6 +47,7 @@ export const navTabs: TabItem[] = [
   { id: 'flash', label: 'Flash Deals', group: 'SHOPPING', icon: Flame },
   { id: 'categories', label: 'Categories', group: 'SHOPPING', icon: Layers },
   { id: 'analytics', label: 'Sales & Money Reports', group: 'REPORTS', icon: TrendingUp },
+  { id: 'emails', label: 'Customer Emails', group: 'SETTINGS', icon: Mail },
   { id: 'notifications', label: 'Alerts & Messages', group: 'SETTINGS', icon: Bell },
   { id: 'settings', label: 'Shop Settings', group: 'SETTINGS', icon: Settings2 },
 ];

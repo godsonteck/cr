@@ -31,6 +31,27 @@ window.addEventListener('vite:preloadError', () => {
   }
 });
 
+// Lightweight production-only deterrents against casual inspection.
+if (import.meta.env.PROD) {
+  document.addEventListener('contextmenu', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+    event.preventDefault();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    const key = event.key.toLowerCase();
+    const isDevToolsShortcut =
+      key === 'f12' ||
+      ((event.ctrlKey || event.metaKey) && event.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+      ((event.ctrlKey || event.metaKey) && event.altKey && (key === 'i' || key === 'j' || key === 'c')) ||
+      ((event.ctrlKey || event.metaKey) && key === 'u');
+    if (isDevToolsShortcut) {
+      event.preventDefault();
+    }
+  });
+}
+
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -16,10 +16,12 @@ import {
   PackageCheck,
   FileText,
   Trash2,
-  Printer
+  Printer,
+  Mail
 } from 'lucide-react';
 import { Order, OrderStatus } from '../../../types';
 import { useStore } from '../../../context/StoreContext';
+import { SendEmailModal } from './SendEmailModal';
 
 interface OrderDetailDrawerProps {
   order: Order | null;
@@ -49,6 +51,7 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({
   const [riderSavedNotice, setRiderSavedNotice] = useState(false);
   const [isMovingStep, setIsMovingStep] = useState(false);
   const [statusNote, setStatusNote] = useState('');
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   React.useEffect(() => {
     setRiderName(order?.riderInfo?.riderName || '');
@@ -56,6 +59,7 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({
     setRiderLocation(order?.riderInfo?.riderLocation || '');
     setEstimatedDeliveryTime(order?.estimatedDeliveryTime || '');
     setStatusNote('');
+    setEmailModalOpen(false);
   }, [order]);
 
   if (!isOpen || !order) return null;
@@ -108,6 +112,16 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {order.shippingAddress.email && (
+              <button
+                onClick={() => setEmailModalOpen(true)}
+                className="p-2 text-stone-600 dark:text-stone-300 hover:text-[#8A5738] dark:hover:text-[#E8B792] rounded-xl hover:bg-stone-200/60 dark:hover:bg-stone-800/60 transition-colors cursor-pointer"
+                title={`Email ${order.shippingAddress.fullName}`}
+                aria-label="Email customer"
+              >
+                <Mail className="w-5 h-5" />
+              </button>
+            )}
             {onPrintReceipt && (
               <button
                 onClick={() => onPrintReceipt(order)}
@@ -218,7 +232,17 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({
                   </a>
                 </p>
                 {order.shippingAddress.email && (
-                  <p className="text-stone-500 dark:text-stone-400">{order.shippingAddress.email}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="min-w-0 break-all text-stone-500 dark:text-stone-400">{order.shippingAddress.email}</p>
+                    <button
+                      type="button"
+                      onClick={() => setEmailModalOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white/70 px-2.5 py-1 text-[11px] font-bold text-stone-700 transition-colors hover:border-[#B27A52] hover:text-[#8A5738] dark:border-stone-700 dark:bg-stone-800/60 dark:text-stone-200 dark:hover:text-[#E8B792]"
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      Email customer
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -457,6 +481,15 @@ export const OrderDetailDrawer: React.FC<OrderDetailDrawerProps> = ({
           </div>
         </div>
       </div>
+
+      <SendEmailModal
+        isOpen={emailModalOpen}
+        onClose={() => setEmailModalOpen(false)}
+        to={order.shippingAddress.email || ''}
+        recipientName={order.shippingAddress.fullName}
+        orderId={order.id}
+        orderNumber={order.orderNumber}
+      />
     </div>
   );
 };

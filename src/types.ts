@@ -431,3 +431,107 @@ export interface AdminUser {
   createdAt: string;
 }
 
+export type EmailAudienceId = 'all' | 'customers' | 'buyers' | 'guests' | 'wholesale';
+
+export interface EmailAudienceCounts extends Record<EmailAudienceId, number> {
+  suppressed: number;
+}
+
+export interface EmailStatus {
+  provider: 'resend';
+  configured: boolean;
+  from: string;
+  replyTo: string;
+  storeEmail: string;
+  siteUrl: string;
+  adminEmail: string;
+  migrationRequired: boolean;
+  audiences: EmailAudienceCounts;
+  stats: {
+    sent30d: number;
+    failed30d: number;
+    campaigns: number;
+  };
+}
+
+export interface EmailCampaignSummary {
+  id: string;
+  subject: string;
+  previewText: string | null;
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+  audience: EmailAudienceId;
+  status: string;
+  totalRecipients: number;
+  sentCount: number;
+  failedCount: number;
+  skippedCount: number;
+  createdBy: string | null;
+  createdAt: string | null;
+  completedAt: string | null;
+}
+
+export interface EmailLogEntry {
+  id: string;
+  campaignId: string | null;
+  userId: string | null;
+  orderId: string | null;
+  recipient: string;
+  recipientName: string | null;
+  subject: string;
+  kind: string;
+  status: string;
+  resendId: string | null;
+  error: string | null;
+  createdBy: string | null;
+  createdAt: string | null;
+}
+
+export interface EmailHistoryResponse {
+  migrationRequired: boolean;
+  campaigns: EmailCampaignSummary[];
+  logs: EmailLogEntry[];
+}
+
+export interface EmailComposePayload {
+  subject: string;
+  previewText?: string;
+  message: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}
+
+export interface SendEmailPayload extends EmailComposePayload {
+  to: string;
+  name?: string;
+  orderId?: string;
+}
+
+export interface SendTestEmailPayload extends EmailComposePayload {
+  to?: string;
+}
+
+export interface CampaignSendPayload extends EmailComposePayload {
+  audience: EmailAudienceId;
+  includeStoreCopy?: boolean;
+}
+
+export interface CampaignSendResponse {
+  ok: boolean;
+  campaignId: string;
+  audience: EmailAudienceId;
+  total: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  status: string;
+  failures: Array<{ recipient: string; error: string }>;
+  storeCopy: { ok: boolean; id?: string; error?: string } | null;
+}
+
+export interface SingleEmailResponse {
+  ok: boolean;
+  id: string | null;
+  to: string;
+}
+
