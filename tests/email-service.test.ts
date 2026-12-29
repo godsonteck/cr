@@ -28,6 +28,12 @@ const {
   welcomeEmail,
 } = await import('../server-api/_email-templates.js');
 
+const {
+  computeNextRunAfter,
+  computeNextScheduledAt,
+  normalizeRecurrence,
+} = await import('../server-api/_email-schedule.js');
+
 const EMAIL_ENV_KEYS = [
   'RESEND_API_KEY',
   'EMAIL_FROM',
@@ -37,6 +43,7 @@ const EMAIL_ENV_KEYS = [
   'APP_URL',
   'VERCEL_URL',
   'EMAIL_UNSUBSCRIBE_SECRET',
+  'EMAIL_MONTHLY_SEND_LIMIT',
 ];
 
 beforeEach(() => {
@@ -121,7 +128,15 @@ test('getEmailConfig normalizes BOM-prefixed env values and derives store defaul
   assert.equal(config.storeEmail, 'onboarding@resend.dev');
   assert.equal(config.siteUrl, 'https://shop.example.com');
   assert.equal(config.unsubscribeSecret, process.env.JWT_SECRET);
+  assert.equal(config.monthlySendLimit, 2500);
   assert.equal(config.configured, true);
+
+  process.env.EMAIL_MONTHLY_SEND_LIMIT = '5000';
+  assert.equal(getEmailConfig().monthlySendLimit, 5000);
+  process.env.EMAIL_MONTHLY_SEND_LIMIT = 'not-a-number';
+  assert.equal(getEmailConfig().monthlySendLimit, 2500);
+  process.env.EMAIL_MONTHLY_SEND_LIMIT = '0';
+  assert.equal(getEmailConfig().monthlySendLimit, 2500);
 
   delete process.env.RESEND_API_KEY;
   assert.equal(getEmailConfig().configured, false);
@@ -456,4 +471,52 @@ test('all email templates include the hosted company logo', () => {
     assert.ok(email.html.includes('<img src="https://shop.example.com/logo.jpeg"'));
     assert.ok(email.html.includes('alt="CR Cosmetics &amp; Essentials logo"'));
   }
+});
+
+test('schedule recurrences advance weekly and keep monthly day-of-month anchoring', () => {
+  assert.equal(normalizeRecurrence('weekly'), 'weekly');
+  assert.equal(normalizeRecurrence('monthly'), 'monthly');
+  assert.equal(normalizeRecurrence('yearly'), 'none');
+  assert.equal(normalizeRecurrence(undefined), 'none');
+
+  const jan15 = new Date('2026-01-15T09:30:00.000Z');
+  assert.equal(
+    computeNextScheduledAt(jan15, 'weekly')?.toISOString(),
+    '2026-01-22T09:30:00.000Z',
+  );
+  assert.equal(computeNextScheduledAt(jan15, 'none'), null);
+
+  const jan31 = new Date('2026-01-31T09:30:00.000Z');
+  const feb = computeNextScheduledAt(jan31, 'monthly', jan31);
+  assert.equal(feb?.toISOString(), '2026-02-28T09:30:00.000Z');
+  const mar = computeNextScheduledAt(feb as Date, 'monthly', jan31);
+  assert.equal(mar?.toISOString(), '2026-03-31T09:30:00.000Z');
+
+  const leapJan31 = new Date('2028-01-31T09:30:00.000Z');
+  const leapFeb = computeNextScheduledAt(leapJan31, 'monthly', leapJan31);
+  assert.equal(leapFeb?.toISOString(), '2028-02-29T09:30:00.000Z');
+});
+
+test('computeNextRunAfter resumes a schedule at the next future occurrence', () => {
+  const anchor = new Date('2026-01-05T09:00:00.000Z'); // Monday
+  const wednesday = new Date('2026-01-07T12:00:00.000Z');
+  assert.equal(
+    computeNextRunAfter(wednesday, 'weekly', anchor)?.toISOString(),
+    '2026-01-12T09:00:00.000Z',
+  );
+  assert.equal(
+    computeNextRunAfter(new Date('2026-01-04T12:00:00.000Z'), 'weekly', anchor)?.toISOString(),
+    '2026-01-05T09:00:00.000Z',
+  );
+
+  const monthlyAnchor = new Date('2026-01-31T09:00:00.000Z');
+  assert.equal(
+    computeNextRunAfter(new Date('2026-02-28T10:00:00.000Z'), 'monthly', monthlyAnchor)?.toISOString(),
+    '2026-03-31T09:00:00.000Z',
+  );
+  assert.equal(
+    computeNextRunAfter(new Date('2026-02-27T10:00:00.000Z'), 'monthly', monthlyAnchor)?.toISOString(),
+    '2026-02-28T09:00:00.000Z',
+  );
+  assert.equal(computeNextRunAfter(wednesday, 'none', anchor), null);
 });

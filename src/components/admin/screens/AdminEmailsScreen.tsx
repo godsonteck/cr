@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   Clock3,
   History,
@@ -9,7 +10,10 @@ import {
   MailCheck,
   Megaphone,
   Monitor,
+  Pause,
+  Play,
   RefreshCw,
+  Repeat,
   Send,
   ShoppingBag,
   Smartphone,
@@ -29,13 +33,19 @@ import {
   AdminStatusBadge,
 } from '../components/AdminPrimitives';
 import type {
+  CampaignSchedulePayload,
+  CampaignScheduleResponse,
   CampaignSendPayload,
   CampaignSendResponse,
   EmailAudienceId,
   EmailCampaignSummary,
   EmailHistoryResponse,
   EmailLogEntry,
+  EmailRecurrence,
   EmailStatus,
+  ScheduleControlPayload,
+  ScheduleControlResponse,
+  ScheduleOperation,
   SendTestEmailPayload,
 } from '../../../types';
 
@@ -64,6 +74,19 @@ const KIND_LABELS: Record<string, string> = {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+const RECURRENCE_LABELS: Record<EmailRecurrence, string> = {
+  none: 'Does not repeat',
+  weekly: 'Repeats weekly',
+  monthly: 'Repeats monthly',
+};
+
+const RUN_STATUS_LABELS: Record<string, string> = {
+  sent: 'Sent',
+  partial: 'Partly delivered',
+  failed: 'Failed',
+  skipped_quota: 'Skipped — monthly guard',
+};
+
 function formatDateTime(value?: string | null): string {
   if (!value) return '—';
   const date = new Date(value);
@@ -76,6 +99,32 @@ function formatDateTime(value?: string | null): string {
   });
 }
 
+function formatFullDateTime(value?: string | null): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function defaultScheduleLocalValue(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(9, 0, 0, 0);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function runStatusLabel(status?: string | null): string {
+  if (!status) return '—';
+  return RUN_STATUS_LABELS[status] || status;
+}
+
 function audienceLabel(id: string): string {
   return AUDIENCES.find(option => option.id === id)?.label || id;
 }
@@ -86,6 +135,9 @@ function campaignTone(status: string): 'success' | 'warning' | 'danger' | 'info'
     case 'partial': return 'warning';
     case 'failed': return 'danger';
     case 'sending': return 'info';
+    case 'scheduled': return 'info';
+    case 'paused': return 'warning';
+    case 'cancelled': return 'neutral';
     default: return 'neutral';
   }
 }
@@ -105,6 +157,9 @@ function campaignStatusLabel(status: string): string {
     case 'partial': return 'Partial';
     case 'failed': return 'Failed';
     case 'sending': return 'Sending';
+    case 'scheduled': return 'Scheduled';
+    case 'paused': return 'Paused';
+    case 'cancelled': return 'Cancelled';
     default: return status;
   }
 }
@@ -210,11 +265,16 @@ export function AdminEmailsScreen() {
   const [ctaUrl, setCtaUrl] = useState('');
   const [includeStoreCopy, setIncludeStoreCopy] = useState(false);
   const [testEmail, setTestEmail] = useState('');
+  const [sendMode, setSendMode] = useState<'now' | 'schedule'>('now');
+  const [scheduledAt, setScheduledAt] = useState('');
+  const [recurrence, setRecurrence] = useState<EmailRecurrence>('none');
 
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [sendingTest, setSendingTest] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [sendingCampaign, setSendingCampaign] = useState(false);
+  const [schedulingCampaign, setSchedulingCampaign] = useState(false);
+  const [scheduleActionId, setScheduleActionId] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<CampaignSendResponse | null>(null);
 
   const [historyTab, setHistoryTab] = useState<'campaigns' | 'logs'>('campaigns');
@@ -261,17 +321,24 @@ export function AdminEmailsScreen() {
   const selectedCount = status ? status.audiences[audience] : 0;
   const hasCtaLabel = ctaLabel.trim().length > 0;
   const hasCtaUrl = ctaUrl.trim().length > 0;
+  const composerBusy = sendingCampaign || schedulingCampaign;
 
   const campaignIssue = useMemo(() => {
     if (!configured) return 'Email is not connected yet. Set RESEND_API_KEY and EMAIL_FROM, then redeploy.';
-    if (migrationRequired) return 'Run npm run db:push to create the email tables before sending campaigns.';
+    if (migrationRequired) return 'Run npm run db:push to add the email tables and scheduling columns before sending campaigns.';
     if (subject.trim().length < 3) return 'Add a subject line (at least 3 characters).';
     if (message.trim().length < 10) return 'Write your message (at least 10 characters).';
     if (hasCtaLabel && !hasCtaUrl) return 'Add a link URL for the button, or clear the button label.';
     if (!hasCtaLabel && hasCtaUrl) return 'Add a button label, or clear the button link.';
     if (selectedCount === 0) return 'No customers with an email address match this audience.';
+    if (sendMode === 'schedule') {
+      if (!scheduledAt) return 'Choose the date and time to send this campaign.';
+      const when = new Date(scheduledAt);
+      if (Number.isNaN(when.getTime())) return 'Choose a valid date and time for this campaign.';
+      if (when.getTime() <= Date.now() + 60_000) return 'Choose a date and time in the future for this campaign.';
+    }
     return null;
-  }, [configured, migrationRequired, subject, message, hasCtaLabel, hasCtaUrl, selectedCount]);
+  }, [configured, migrationRequired, subject, message, hasCtaLabel, hasCtaUrl, selectedCount, sendMode, scheduledAt]);
 
   const testIssue = useMemo(() => {
     if (!configured) return 'Email is not connected yet.';
@@ -380,6 +447,78 @@ export function AdminEmailsScreen() {
     }
   };
 
+  const handleScheduleCampaign = async () => {
+    if (campaignIssue) {
+      showAlert(campaignIssue, 'error');
+      return;
+    }
+    const scheduledDate = new Date(scheduledAt);
+    if (Number.isNaN(scheduledDate.getTime())) {
+      showAlert('Choose a valid date and time for this campaign.', 'error');
+      return;
+    }
+    setSchedulingCampaign(true);
+    try {
+      const payload: CampaignSchedulePayload = {
+        audience,
+        subject: subject.trim(),
+        previewText: previewText.trim() || undefined,
+        message: message.trim(),
+        ctaLabel: ctaLabel.trim() || undefined,
+        ctaUrl: ctaUrl.trim() || undefined,
+        includeStoreCopy,
+        scheduledAt: scheduledDate.toISOString(),
+        recurrence,
+      };
+      const result = await api.post<CampaignScheduleResponse>('/emails?action=schedule', payload);
+      const repeatNote = result.recurrence === 'weekly'
+        ? ' It will repeat every week.'
+        : result.recurrence === 'monthly'
+          ? ' It will repeat every month.'
+          : '';
+      showAlert(
+        `Campaign scheduled for ${formatFullDateTime(result.nextRunAt || result.scheduledAt)}.${repeatNote} The first delivery happens on the next daily 01:00 GMT check.`,
+        'success',
+      );
+      void loadAll(true);
+    } catch (err: any) {
+      showAlert(err?.message || 'The campaign could not be scheduled.', 'error');
+    } finally {
+      setSchedulingCampaign(false);
+    }
+  };
+
+  const handleScheduleControl = async (campaign: EmailCampaignSummary, operation: ScheduleOperation) => {
+    if (operation === 'cancel') {
+      const recurrenceNote = campaign.recurrence !== 'none'
+        ? ' This stops all future sends for this recurring campaign.'
+        : '';
+      if (!window.confirm(`Cancel the scheduled campaign "${campaign.subject}"?${recurrenceNote}`)) return;
+    }
+    setScheduleActionId(campaign.id);
+    try {
+      const payload: ScheduleControlPayload = { id: campaign.id, operation };
+      const result = await api.post<ScheduleControlResponse>('/emails?action=schedule-control', payload);
+      if (operation === 'pause') {
+        showAlert('Recurring campaign paused. Resume it whenever you are ready.', 'success');
+      } else if (operation === 'resume') {
+        showAlert(`Recurring campaign resumed. Next send: ${formatFullDateTime(result.campaign.nextRunAt)}.`, 'success');
+      } else {
+        showAlert('Scheduled campaign cancelled.', 'success');
+      }
+      void loadAll(true);
+    } catch (err: any) {
+      showAlert(err?.message || 'The scheduled campaign could not be updated.', 'error');
+    } finally {
+      setScheduleActionId(null);
+    }
+  };
+
+  const chooseSendMode = (mode: 'now' | 'schedule') => {
+    setSendMode(mode);
+    if (mode === 'schedule' && !scheduledAt) setScheduledAt(defaultScheduleLocalValue());
+  };
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -478,7 +617,7 @@ export function AdminEmailsScreen() {
         <AdminMetricCard
           label="Campaigns"
           value={status ? status.stats.campaigns : '—'}
-          detail="All-time broadcast sends"
+          detail={status && status.stats.scheduled > 0 ? `${status.stats.scheduled} scheduled or paused` : 'All-time broadcast sends'}
           icon={Megaphone}
           accent="purple"
         />
@@ -559,7 +698,7 @@ export function AdminEmailsScreen() {
               onChange={event => setSubject(event.target.value)}
               placeholder="e.g. New arrivals are here — plus free delivery this weekend"
               maxLength={180}
-              disabled={sendingCampaign}
+              disabled={composerBusy}
             />
             <p className="mt-1 text-[11px] text-stone-400 dark:text-stone-500">
               Use <code className="font-mono">{'{{first_name}}'}</code> to greet each customer by name. {subject.length}/180
@@ -577,7 +716,7 @@ export function AdminEmailsScreen() {
               onChange={event => setPreviewText(event.target.value)}
               placeholder="Short summary shown next to the subject in most inboxes"
               maxLength={250}
-              disabled={sendingCampaign}
+              disabled={composerBusy}
             />
           </div>
 
@@ -590,7 +729,7 @@ export function AdminEmailsScreen() {
               onChange={event => setMessage(event.target.value)}
               placeholder={`Hi {{first_name}},\n\nWrite your update here. Leave a blank line between paragraphs.\n\nThank you for shopping with us!`}
               maxLength={15000}
-              disabled={sendingCampaign}
+              disabled={composerBusy}
             />
             <p className="mt-1 text-[11px] text-stone-400 dark:text-stone-500">
               A greeting is added automatically. Leave a blank line to start a new paragraph. {message.length.toLocaleString()}/15,000
@@ -609,7 +748,7 @@ export function AdminEmailsScreen() {
                 onChange={event => setCtaLabel(event.target.value)}
                 placeholder="Shop the collection"
                 maxLength={80}
-                disabled={sendingCampaign}
+                disabled={composerBusy}
               />
             </div>
             <div>
@@ -623,9 +762,83 @@ export function AdminEmailsScreen() {
                 onChange={event => setCtaUrl(event.target.value)}
                 placeholder="/shop or https://…"
                 maxLength={500}
-                disabled={sendingCampaign}
+                disabled={composerBusy}
               />
             </div>
+          </div>
+
+          {/* Delivery timing */}
+          <div>
+            <span className={fieldLabel}>Delivery</span>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                aria-pressed={sendMode === 'now'}
+                onClick={() => chooseSendMode('now')}
+                disabled={composerBusy}
+                className={`rounded-2xl border px-3.5 py-3 text-left transition-all ${
+                  sendMode === 'now'
+                    ? 'border-[#B27A52] bg-[#F7EFE9] shadow-[0_4px_14px_rgba(178,122,82,0.16)] dark:border-[#d49970] dark:bg-[#33231c]'
+                    : 'border-stone-200 bg-white/60 hover:border-stone-300 dark:border-[#2e2428] dark:bg-[#201b1a] dark:hover:border-stone-600'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-bold text-stone-900 dark:text-stone-100">
+                  <Send className="h-4 w-4 text-[#B27A52]" />
+                  Send now
+                </span>
+                <span className="mt-1 block text-[11px] leading-4 text-stone-500 dark:text-stone-400">Deliver immediately after you confirm.</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={sendMode === 'schedule'}
+                onClick={() => chooseSendMode('schedule')}
+                disabled={composerBusy}
+                className={`rounded-2xl border px-3.5 py-3 text-left transition-all ${
+                  sendMode === 'schedule'
+                    ? 'border-[#B27A52] bg-[#F7EFE9] shadow-[0_4px_14px_rgba(178,122,82,0.16)] dark:border-[#d49970] dark:bg-[#33231c]'
+                    : 'border-stone-200 bg-white/60 hover:border-stone-300 dark:border-[#2e2428] dark:bg-[#201b1a] dark:hover:border-stone-600'
+                }`}
+              >
+                <span className="flex items-center gap-2 text-sm font-bold text-stone-900 dark:text-stone-100">
+                  <CalendarClock className="h-4 w-4 text-[#B27A52]" />
+                  Schedule
+                </span>
+                <span className="mt-1 block text-[11px] leading-4 text-stone-500 dark:text-stone-400">Pick a future date, with optional weekly or monthly repeat.</span>
+              </button>
+            </div>
+            {sendMode === 'schedule' && (
+              <div className="mt-3 grid gap-3 rounded-2xl border border-stone-200 bg-stone-50/70 p-4 dark:border-[#2e2428] dark:bg-[#201b1a] sm:grid-cols-2">
+                <div>
+                  <label htmlFor="email-campaign-scheduled-at" className={fieldLabel}>First send date &amp; time</label>
+                  <input
+                    id="email-campaign-scheduled-at"
+                    type="datetime-local"
+                    className="neu-input w-full"
+                    value={scheduledAt}
+                    onChange={event => setScheduledAt(event.target.value)}
+                    disabled={composerBusy}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="email-campaign-recurrence" className={fieldLabel}>Repeat</label>
+                  <select
+                    id="email-campaign-recurrence"
+                    className="neu-input w-full"
+                    value={recurrence}
+                    onChange={event => setRecurrence(event.target.value as EmailRecurrence)}
+                    disabled={composerBusy}
+                  >
+                    <option value="none">Does not repeat</option>
+                    <option value="weekly">Every week</option>
+                    <option value="monthly">Every month</option>
+                  </select>
+                </div>
+                <p className="flex items-start gap-1.5 text-[11px] leading-5 text-stone-500 dark:text-stone-400 sm:col-span-2">
+                  <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B27A52]" />
+                  Uses this device&apos;s timezone (GMT in Accra). A single daily check runs at 01:00 GMT, so delivery happens on the first run after the chosen time. Recurring campaigns continue until you pause or cancel them below; each run is capped at 1,000 recipients and the monthly guard still applies.
+                </p>
+              </div>
+            )}
           </div>
 
           <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-stone-200 bg-stone-50/70 px-3.5 py-3 text-xs dark:border-[#2e2428] dark:bg-[#201b1a]">
@@ -634,7 +847,7 @@ export function AdminEmailsScreen() {
               className="mt-0.5 h-4 w-4 accent-[#1E1719]"
               checked={includeStoreCopy}
               onChange={event => setIncludeStoreCopy(event.target.checked)}
-              disabled={sendingCampaign}
+              disabled={composerBusy}
             />
             <span>
               <span className="block font-bold text-stone-800 dark:text-stone-200">Also send a copy to the store inbox</span>
@@ -684,17 +897,31 @@ export function AdminEmailsScreen() {
             <p className="max-w-xs text-[11px] leading-5 text-stone-500 dark:text-stone-400">
               {campaignIssue
                 ? campaignIssue
-                : `Ready to send to ${selectedCount} ${selectedCount === 1 ? 'customer' : 'customers'}. Campaigns cannot be recalled once sent.`}
+                : sendMode === 'schedule'
+                  ? `Ready to schedule for ${selectedCount} ${selectedCount === 1 ? 'customer' : 'customers'}${recurrence === 'none' ? '' : `, repeating ${recurrence === 'weekly' ? 'weekly' : 'monthly'}`}. You can pause or cancel before the next run.`
+                  : `Ready to send to ${selectedCount} ${selectedCount === 1 ? 'customer' : 'customers'}. Campaigns cannot be recalled once sent.`}
             </p>
-            <button
-              type="button"
-              className="clay-btn-primary shrink-0"
-              onClick={openCampaignConfirm}
-              disabled={sendingCampaign || Boolean(campaignIssue)}
-            >
-              {sendingCampaign ? <Loader2 className="h-4 w-4 animate-spin" /> : <Megaphone className="h-4 w-4" />}
-              {sendingCampaign ? 'Sending…' : `Send to ${selectedCount} ${selectedCount === 1 ? 'customer' : 'customers'}`}
-            </button>
+            {sendMode === 'now' ? (
+              <button
+                type="button"
+                className="clay-btn-primary shrink-0"
+                onClick={openCampaignConfirm}
+                disabled={composerBusy || Boolean(campaignIssue)}
+              >
+                {sendingCampaign ? <Loader2 className="h-4 w-4 animate-spin" /> : <Megaphone className="h-4 w-4" />}
+                {sendingCampaign ? 'Sending…' : `Send to ${selectedCount} ${selectedCount === 1 ? 'customer' : 'customers'}`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="clay-btn-primary shrink-0"
+                onClick={() => void handleScheduleCampaign()}
+                disabled={composerBusy || Boolean(campaignIssue)}
+              >
+                {schedulingCampaign ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarClock className="h-4 w-4" />}
+                {schedulingCampaign ? 'Scheduling…' : recurrence === 'none' ? 'Schedule campaign' : 'Schedule recurring'}
+              </button>
+            )}
           </div>
         </section>
 
@@ -869,32 +1096,122 @@ export function AdminEmailsScreen() {
             </div>
           ) : (
             <div className="divide-y divide-stone-100 dark:divide-[#2e2428]">
-              {campaigns.map((campaign: EmailCampaignSummary) => (
-                <div key={campaign.id} className="grid gap-3 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate text-sm font-bold text-stone-900 dark:text-stone-100">{campaign.subject}</p>
-                      <AdminStatusBadge label={campaignStatusLabel(campaign.status)} tone={campaignTone(campaign.status)} />
+              {campaigns.map((campaign: EmailCampaignSummary) => {
+                const hasRun = campaign.sentCount + campaign.failedCount + campaign.skippedCount > 0
+                  || Boolean(campaign.lastRunAt)
+                  || ['sent', 'partial', 'failed'].includes(campaign.status);
+                const isRecurring = campaign.recurrence !== 'none';
+                const canControl = campaign.status === 'scheduled' || campaign.status === 'paused';
+                const actionBusy = scheduleActionId === campaign.id;
+                const actionsDisabled = Boolean(scheduleActionId);
+                return (
+                  <div key={campaign.id} className="grid gap-3 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-bold text-stone-900 dark:text-stone-100">{campaign.subject}</p>
+                        <AdminStatusBadge label={campaignStatusLabel(campaign.status)} tone={campaignTone(campaign.status)} />
+                      </div>
+                      <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                        {audienceLabel(campaign.audience)}
+                        {campaign.createdBy ? ` · by ${campaign.createdBy}` : ''}
+                        {' · '}
+                        {formatDateTime(campaign.createdAt)}
+                      </p>
+                      {(isRecurring || campaign.scheduledAt) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-stone-500 dark:text-stone-400">
+                          {isRecurring && (
+                            <span className="inline-flex items-center gap-1 font-semibold text-[#8A5738] dark:text-[#E8B792]">
+                              <Repeat className="h-3 w-3" />
+                              {campaign.recurrence === 'weekly' ? 'Repeats weekly' : 'Repeats monthly'}
+                            </span>
+                          )}
+                          {campaign.scheduledAt && (
+                            <span>
+                              {campaign.lastRunAt || campaign.status === 'cancelled' ? 'Started' : 'Scheduled for'}{' '}
+                              {formatFullDateTime(campaign.scheduledAt)}
+                            </span>
+                          )}
+                          {campaign.nextRunAt && (
+                            <span className="font-semibold text-stone-700 dark:text-stone-300">
+                              Next run: {formatFullDateTime(campaign.nextRunAt)}
+                            </span>
+                          )}
+                          {campaign.lastRunAt && (
+                            <span>
+                              Last run: {formatFullDateTime(campaign.lastRunAt)}
+                              {campaign.lastRunStatus ? ` · ${runStatusLabel(campaign.lastRunStatus)}` : ''}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {campaign.lastError && (
+                        <p className={`mt-1.5 break-words text-[11px] leading-5 ${
+                          campaign.lastRunStatus === 'skipped_quota'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-red-600 dark:text-red-400'
+                        }`}>
+                          {campaign.lastError}
+                        </p>
+                      )}
                     </div>
-                    <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                      {audienceLabel(campaign.audience)}
-                      {campaign.createdBy ? ` · by ${campaign.createdBy}` : ''}
-                      {' · '}
-                      {formatDateTime(campaign.createdAt)}
-                    </p>
+                    <div className="flex flex-col gap-2 lg:items-end">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs lg:justify-end">
+                        {hasRun ? (
+                          <>
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">{campaign.sentCount} sent</span>
+                            {campaign.failedCount > 0 && (
+                              <span className="font-semibold text-red-600 dark:text-red-400">{campaign.failedCount} failed</span>
+                            )}
+                            {campaign.skippedCount > 0 && (
+                              <span className="font-semibold text-amber-700 dark:text-amber-400">{campaign.skippedCount} skipped</span>
+                            )}
+                            <span className="text-stone-500 dark:text-stone-400">of {campaign.totalRecipients}</span>
+                          </>
+                        ) : (
+                          <span className="text-stone-500 dark:text-stone-400">
+                            {campaign.totalRecipients} {campaign.totalRecipients === 1 ? 'recipient' : 'recipients'} · not sent yet
+                          </span>
+                        )}
+                      </div>
+                      {canControl && (
+                        <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                          {campaign.status === 'scheduled' && isRecurring && (
+                            <button
+                              type="button"
+                              onClick={() => void handleScheduleControl(campaign, 'pause')}
+                              disabled={actionsDisabled}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 px-2.5 py-1 text-[11px] font-bold text-stone-600 transition-colors hover:border-stone-300 hover:bg-stone-50 disabled:opacity-50 dark:border-[#3a2d32] dark:text-stone-300 dark:hover:bg-[#2a2024]"
+                            >
+                              {actionBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pause className="h-3 w-3" />}
+                              Pause
+                            </button>
+                          )}
+                          {campaign.status === 'paused' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleScheduleControl(campaign, 'resume')}
+                              disabled={actionsDisabled}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 px-2.5 py-1 text-[11px] font-bold text-stone-600 transition-colors hover:border-stone-300 hover:bg-stone-50 disabled:opacity-50 dark:border-[#3a2d32] dark:text-stone-300 dark:hover:bg-[#2a2024]"
+                            >
+                              {actionBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                              Resume
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleScheduleControl(campaign, 'cancel')}
+                            disabled={actionsDisabled}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-red-200 px-2.5 py-1 text-[11px] font-bold text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-900/50 dark:text-red-300 dark:hover:bg-red-950/30"
+                          >
+                            {actionBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs lg:justify-end">
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">{campaign.sentCount} sent</span>
-                    {campaign.failedCount > 0 && (
-                      <span className="font-semibold text-red-600 dark:text-red-400">{campaign.failedCount} failed</span>
-                    )}
-                    {campaign.skippedCount > 0 && (
-                      <span className="font-semibold text-amber-700 dark:text-amber-400">{campaign.skippedCount} skipped</span>
-                    )}
-                    <span className="text-stone-500 dark:text-stone-400">of {campaign.totalRecipients}</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )
         ) : (
@@ -983,6 +1300,16 @@ export function AdminEmailsScreen() {
             <Mail className="h-3.5 w-3.5" />
             Store link: <span className="font-semibold text-stone-700 dark:text-stone-300">{status.siteUrl || 'Not set'}</span>
           </span>
+          <span className="flex items-center gap-1.5">
+            <CalendarClock className="h-3.5 w-3.5" />
+            Monthly guard:{' '}
+            <span className="font-semibold text-stone-700 dark:text-stone-300">
+              {status.stats.monthlyUsed} / {status.stats.monthlyLimit} used
+            </span>
+            {status.stats.monthlyRemaining === 0
+              ? ' · limit reached'
+              : ` · ${status.stats.monthlyRemaining} left`}
+          </span>
         </div>
       )}
 
@@ -1014,7 +1341,7 @@ export function AdminEmailsScreen() {
               <button
                 type="button"
                 onClick={() => { if (!sendingCampaign) setConfirmOpen(false); }}
-                disabled={sendingCampaign}
+                disabled={composerBusy}
                 className="rounded-full p-1.5 text-stone-400 transition-colors hover:bg-stone-200/60 hover:text-stone-700 disabled:opacity-50 dark:hover:bg-[#2a2024] dark:hover:text-stone-200"
                 aria-label="Close"
               >
@@ -1039,7 +1366,7 @@ export function AdminEmailsScreen() {
                 type="button"
                 className="clay-btn-secondary"
                 onClick={() => setConfirmOpen(false)}
-                disabled={sendingCampaign}
+                disabled={composerBusy}
               >
                 Cancel
               </button>
@@ -1047,7 +1374,7 @@ export function AdminEmailsScreen() {
                 type="button"
                 className="clay-btn-primary"
                 onClick={() => void handleSendCampaign()}
-                disabled={sendingCampaign}
+                disabled={composerBusy}
               >
                 {sendingCampaign ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                 {sendingCampaign ? 'Sending…' : `Send to ${selectedCount} ${selectedCount === 1 ? 'customer' : 'customers'}`}

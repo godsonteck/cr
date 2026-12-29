@@ -432,6 +432,8 @@ export interface AdminUser {
 }
 
 export type EmailAudienceId = 'all' | 'customers' | 'buyers' | 'guests' | 'wholesale';
+export type EmailRecurrence = 'none' | 'weekly' | 'monthly';
+export type ScheduleOperation = 'pause' | 'resume' | 'cancel';
 
 export interface EmailAudienceCounts extends Record<EmailAudienceId, number> {
   suppressed: number;
@@ -451,6 +453,10 @@ export interface EmailStatus {
     sent30d: number;
     failed30d: number;
     campaigns: number;
+    scheduled: number;
+    monthlyLimit: number;
+    monthlyUsed: number;
+    monthlyRemaining: number;
   };
 }
 
@@ -466,6 +472,13 @@ export interface EmailCampaignSummary {
   sentCount: number;
   failedCount: number;
   skippedCount: number;
+  recurrence: EmailRecurrence;
+  scheduledAt: string | null;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+  lastError: string | null;
+  includeStoreCopy: boolean;
   createdBy: string | null;
   createdAt: string | null;
   completedAt: string | null;
@@ -527,6 +540,32 @@ export interface CampaignSendResponse {
   status: string;
   failures: Array<{ recipient: string; error: string }>;
   storeCopy: { ok: boolean; id?: string; error?: string } | null;
+}
+
+export interface CampaignSchedulePayload extends CampaignSendPayload {
+  scheduledAt: string;
+  recurrence: EmailRecurrence;
+}
+
+export interface CampaignScheduleResponse {
+  ok: boolean;
+  campaignId: string;
+  audience: EmailAudienceId;
+  total: number;
+  status: string;
+  scheduledAt: string | null;
+  nextRunAt: string | null;
+  recurrence: EmailRecurrence;
+}
+
+export interface ScheduleControlPayload {
+  id: string;
+  operation: ScheduleOperation;
+}
+
+export interface ScheduleControlResponse {
+  ok: boolean;
+  campaign: EmailCampaignSummary;
 }
 
 export interface SingleEmailResponse {

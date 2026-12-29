@@ -9,7 +9,7 @@ A Vite + React storefront for beauty and grocery essentials with a secure admin 
 - Admin portal with inventory, orders, settings, and product management
 - Secure JWT authentication and admin route protection
 - Transactional order creation with stock validation
-- Resend email delivery: automatic order/welcome emails plus an admin Customer Emails center for announcements and direct messages
+- Resend email delivery: automatic order/welcome emails plus an admin Customer Emails center for announcements, direct messages, and scheduled or recurring campaigns
 - Vercel-friendly API layer and sitemap generation
 
 ## Stack
@@ -91,7 +91,7 @@ Configure this URL in the Paystack Dashboard under **Settings → API Keys & Web
 
 The endpoint accepts `charge.success` events, validates the `x-paystack-signature` HMAC with `PAYSTACK_SECRET_KEY`, checks the GHS amount against the matching order, and safely ignores duplicate events. The order must already contain the Paystack transaction reference in `paymentReference`.
 
-Vercel Cron runs `/api/orders?action=reconcile` once daily at midnight UTC. Set `CRON_SECRET` in the production Vercel environment; the route verifies stale orders directly with Paystack and releases reservations only for confirmed failed, abandoned, or not-found transactions.
+Vercel Cron runs `/api/orders?action=reconcile` once daily at midnight UTC. Set `CRON_SECRET` in the production Vercel environment; the route verifies stale orders directly with Paystack and releases reservations only for confirmed failed, abandoned, or not-found transactions. A second daily cron runs `/api/emails?action=run-scheduled` at 01:00 UTC to send due scheduled campaigns; it uses the same `CRON_SECRET`.
 
 ## Customer emails with Resend
 
@@ -104,6 +104,7 @@ Emails are sent through [Resend](https://resend.com) using its REST API (no extr
 | `STORE_NOTIFICATION_EMAIL` | Recommended | Inbox that receives new-order alerts and optional campaign copies. Defaults to the address in `EMAIL_FROM`. |
 | `EMAIL_REPLY_TO` | Optional | Reply-to address for customer emails when it differs from `EMAIL_FROM`. |
 | `EMAIL_UNSUBSCRIBE_SECRET` | Optional | Signs unsubscribe links. Defaults to `JWT_SECRET`. |
+| `EMAIL_MONTHLY_SEND_LIMIT` | Optional | Monthly guard for campaigns, default `2500`. All emails successfully sent in the calendar month (UTC) count, including transactional emails and store copies. Keep this below your Resend plan's monthly quota. |
 | `PUBLIC_SITE_URL` or `APP_URL` | Recommended | Store URL used for tracking buttons, product links and unsubscribe links. |
 
 ### Resend setup
@@ -130,6 +131,8 @@ Open **Admin → Customer Emails** (`/admin?tab=emails`, available to Super Admi
 - Compose an announcement, promotion or update for **All customers**, **Registered accounts**, **Customers who ordered**, **Guest buyers** or **Wholesale accounts**. `{{first_name}}` and `{{name}}` are personalized per recipient.
 - Preview the email on desktop or mobile, send a `[Test]` copy to yourself, and optionally send a copy to the store inbox.
 - Send the campaign with a confirmation step. Messages are batched through Resend (100 per request, up to 1,000 recipients per send) and every delivery is recorded in the **Delivery log**.
+- **Schedule campaigns** for a future date with optional **weekly** or **monthly** repeat. Vercel Cron checks `/api/emails?action=run-scheduled` once a day at 01:00 UTC; only due campaigns are processed, and when none are due the check exits after one database query. Scheduled times use the admin's browser timezone when entered, are stored in UTC, and send on the first daily run after the chosen time. Pause, resume or cancel scheduled/recurring campaigns from the campaign list.
+- **Monthly send guard**: campaigns (scheduled and immediate) will not send if they would push the month's successful sends past `EMAIL_MONTHLY_SEND_LIMIT` (default `2,500`, calendar month in UTC). The current usage is shown in the Email Center footer and in `/api/emails?action=status`.
 - Unsubscribed addresses are stored in `email_suppressions` and automatically excluded from campaigns. Every campaign email includes a signed unsubscribe link handled publicly at `/api/emails?action=unsubscribe&token=…`.
 - Send an individual email from **Customers → Email** (or a customer's detail drawer) and from the order drawer's **Email customer** action. Direct emails use the same branded layout and are logged.
 

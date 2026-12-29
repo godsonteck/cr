@@ -449,16 +449,26 @@ export const emailCampaigns = pgTable('email_campaigns', {
   ctaLabel: varchar('cta_label', { length: 80 }),
   ctaUrl: varchar('cta_url', { length: 500 }),
   audience: varchar('audience', { length: 30 }).notNull(),
+  /** sending | sent | partial | failed | scheduled | paused | cancelled */
   status: varchar('status', { length: 20 }).notNull().default('sending'),
   totalRecipients: integer('total_recipients').notNull().default(0),
   sentCount: integer('sent_count').notNull().default(0),
   failedCount: integer('failed_count').notNull().default(0),
   skippedCount: integer('skipped_count').notNull().default(0),
+  /** none | weekly | monthly */
+  recurrence: varchar('recurrence', { length: 20 }).notNull().default('none'),
+  scheduledAt: timestamp('scheduled_at'),
+  nextRunAt: timestamp('next_run_at'),
+  lastRunAt: timestamp('last_run_at'),
+  lastRunStatus: varchar('last_run_status', { length: 30 }),
+  lastError: text('last_error'),
+  includeStoreCopy: boolean('include_store_copy').notNull().default(false),
   createdBy: varchar('created_by', { length: 100 }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   completedAt: timestamp('completed_at'),
 }, (table) => ({
   createdAtIdx: index('email_campaigns_created_at_idx').on(table.createdAt),
+  dueIdx: index('email_campaigns_due_idx').on(table.status, table.nextRunAt),
 }));
 
 export const emailLogs = pgTable('email_logs', {

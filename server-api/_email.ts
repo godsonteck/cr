@@ -3,6 +3,7 @@ import crypto from 'crypto';
 const RESEND_API_URL = 'https://api.resend.com';
 const RESEND_TIMEOUT_MS = 15_000;
 const BATCH_SIZE = 100;
+export const DEFAULT_MONTHLY_SEND_LIMIT = 2500;
 
 export type EmailTag = { name: string; value: string };
 
@@ -41,6 +42,7 @@ export type EmailConfig = {
   storeEmail: string;
   siteUrl: string;
   unsubscribeSecret: string;
+  monthlySendLimit: number;
   configured: boolean;
 };
 
@@ -68,6 +70,10 @@ export function getEmailConfig(): EmailConfig {
   ).replace(/\/+$/, '');
   const unsubscribeSecret = cleanEnv(process.env.EMAIL_UNSUBSCRIBE_SECRET)
     || cleanEnv(process.env.JWT_SECRET);
+  const rawMonthlyLimit = Number(cleanEnv(process.env.EMAIL_MONTHLY_SEND_LIMIT));
+  const monthlySendLimit = Number.isFinite(rawMonthlyLimit) && rawMonthlyLimit > 0
+    ? Math.floor(rawMonthlyLimit)
+    : DEFAULT_MONTHLY_SEND_LIMIT;
 
   return {
     apiKey,
@@ -76,6 +82,7 @@ export function getEmailConfig(): EmailConfig {
     storeEmail,
     siteUrl,
     unsubscribeSecret,
+    monthlySendLimit,
     configured: Boolean(apiKey && from),
   };
 }
