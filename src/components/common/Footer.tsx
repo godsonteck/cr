@@ -28,7 +28,7 @@ export const Footer: React.FC = () => {
               <img
                 src={storeSettings.storeLogo || logoImg}
                 onError={(event) => { (event.currentTarget as HTMLImageElement).src = logoImg; }}
-                alt={storeSettings.storeName}
+                alt=""
                 className="h-8 w-8 rounded-full border border-[var(--border-color)] bg-[var(--bg-card)] object-contain p-1"
               />
               <span className="font-serif text-base font-bold tracking-[0.02em]">{storeSettings.storeName}</span>

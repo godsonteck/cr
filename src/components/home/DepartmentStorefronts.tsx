@@ -83,7 +83,7 @@ export const HomePage: React.FC = () => {
               <Flame className="h-5 w-5 shrink-0 text-[var(--accent)]" />
               <div className="min-w-0">
                 <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-[var(--accent)]">{activeFlashDeal.badgeText || 'Flash Sale'}</p>
-                <h2 className="break-words text-sm font-bold text-[var(--text-primary)] sm:text-base">{activeFlashDeal.title}</h2>
+                <p className="break-words text-sm font-bold text-[var(--text-primary)] sm:text-base">{activeFlashDeal.title}</p>
               </div>
             </div>
             <Link to="/offers" className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-bold uppercase tracking-[0.12em] text-white transition hover:bg-[var(--accent-strong)]">
@@ -130,7 +130,7 @@ export const HomePage: React.FC = () => {
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="flex items-center gap-2">
                 <Flame className="h-4 w-4 text-[var(--accent)]" />
-                <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--text-primary)]">{storeSettings.homepageHotDealsTitle || 'Hot deals'}</h3>
+                <h2 className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--text-primary)]">{storeSettings.homepageHotDealsTitle || 'Hot deals'}</h2>
               </div>
               <Link to="/offers" className="text-[10px] font-bold text-[var(--accent-strong)] hover:underline">
                 See all →
