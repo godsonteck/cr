@@ -6,20 +6,24 @@ import { useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { Heart, Minus, Plus, ShoppingCart } from 'lucide-react';
-import { isRenderableProductImage } from '../../lib/productImages';
+import { getResponsiveProductImage, isRenderableProductImage } from '../../lib/productImages';
 
 interface ProductCardProps {
   product: Product;
   mode?: 'beauty' | 'grocery' | 'auto';
   onQuickView?: (product: Product) => void;
   className?: string;
+  imageSizes?: string;
 }
+
+const DEFAULT_IMAGE_SIZES = '(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw';
 
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,
   mode = 'auto',
   onQuickView,
-  className = ''
+  className = '',
+  imageSizes = DEFAULT_IMAGE_SIZES,
 }) => {
   const navigate = useNavigate();
   const { isInWishlist, toggleWishlist } = useWishlist();
@@ -73,6 +77,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     navigate(`/product/${product.seoSlug || parentId}${listingVariant ? `?variant=${encodeURIComponent(listingVariant.id)}` : ''}`);
   };
 
+  const responsiveImage = isRenderableProductImage(product.image)
+    ? getResponsiveProductImage(product.image, imageSizes)
+    : null;
+
   return (
     <div
       onClick={handleCardClick}
@@ -88,10 +96,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       className={`group relative flex min-w-0 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-2.5 pb-3 text-[var(--text-primary)] shadow-[var(--shadow-soft)] transition-shadow hover:shadow-md ${className}`}
     >
       <div className={`relative w-full overflow-hidden rounded-2xl bg-[var(--bg-soft)] ${effectiveMode === 'beauty' ? 'aspect-[4/5] lg:aspect-[5/4]' : 'aspect-square lg:aspect-[5/4]'}`}>
-        {isRenderableProductImage(product.image) ? (
+        {responsiveImage ? (
           <img
-            src={product.image}
-            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+            src={responsiveImage.src}
+            srcSet={responsiveImage.srcSet}
+            sizes={responsiveImage.sizes}
             alt={product.name}
             width="600"
             height="600"

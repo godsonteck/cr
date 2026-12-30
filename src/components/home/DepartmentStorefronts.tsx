@@ -4,22 +4,16 @@ import { ArrowRight, Flame } from 'lucide-react';
 import { ProductCard } from '../product/ProductCard';
 import { useStore } from '../../context/StoreContext';
 import { storefrontListings } from '../../lib/storefrontListings';
+import { getHeroImageSource } from '../../lib/storefrontImages';
 
-const getResponsiveImageSet = (image: string) => {
-  if (!image.includes('images.unsplash.com')) return undefined;
-  return [600, 900, 1200]
-    .map(width => {
-      const url = new URL(image);
-      url.searchParams.set('w', String(width));
-      return `${url.toString()} ${width}w`;
-    })
-    .join(', ');
-};
+const INITIAL_VISIBLE_PRODUCTS = 24;
+const PRODUCTS_PAGE_SIZE = 24;
 
 export const HomePage: React.FC = () => {
   const { products, storeSettings, flashDeals, loading } = useStore();
   const publishedProducts = useMemo(() => storefrontListings(products), [products]);
   const [catalogSort, setCatalogSort] = useState<'featured' | 'newest' | 'price-low' | 'price-high' | 'rating'>('featured');
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_PRODUCTS);
   const homepageSections = storeSettings.homepageSections || {
     flashDeal: true,
     hero: true,
@@ -63,6 +57,11 @@ export const HomePage: React.FC = () => {
     const remaining = fullCollection.filter(product => !hotDealIdSet.has(product.id));
     return remaining.length > 0 ? remaining : fullCollection;
   }, [fullCollection, hotDeals]);
+  const visibleCollection = useMemo(
+    () => displayedCollection.slice(0, visibleCount),
+    [displayedCollection, visibleCount],
+  );
+  const heroImage = getHeroImageSource(storeSettings.heroImage);
 
   return (
     <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-primary)]">
@@ -96,14 +95,20 @@ export const HomePage: React.FC = () => {
         {/* Editorial storefront introduction */}
         {homepageSections.hero && (
           <section
-            className="editorial-hero relative mt-4 min-h-[18rem] aspect-auto overflow-hidden rounded-[1.75rem] border border-white/20 bg-cover bg-center shadow-[0_24px_60px_rgba(32,19,17,0.12)] sm:mt-6 sm:min-h-0 sm:aspect-[16/9] lg:aspect-[21/9]"
-            style={{
-              backgroundImage: `url(${storeSettings.heroImage || 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&q=80&w=1200'})`,
-              backgroundPosition: 'center',
-              backgroundSize: 'cover',
-            }}
+            className="editorial-hero relative mt-4 aspect-[4/3] min-h-[18rem] overflow-hidden rounded-[1.75rem] border border-white/20 bg-[var(--bg-soft)] shadow-[0_24px_60px_rgba(32,19,17,0.12)] sm:mt-6 sm:min-h-0 sm:aspect-[16/9] lg:aspect-[21/9]"
             aria-label="Store hero"
           >
+            <img
+              src={heroImage.src}
+              srcSet={heroImage.srcSet}
+              sizes={heroImage.sizes}
+              alt=""
+              width={1600}
+              height={900}
+              fetchPriority="high"
+              decoding="async"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
             <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/35 to-black/10" />
             <div className="absolute inset-0 flex max-w-xl flex-col justify-end px-5 py-6 text-white sm:px-10 sm:py-14 lg:px-14">
               <h1 className="max-w-[12ch] break-words font-display text-2xl leading-[1.05] sm:text-4xl lg:text-5xl">
@@ -120,7 +125,7 @@ export const HomePage: React.FC = () => {
         )}
 
         {/* Hot deals: horizontal on mobile and desktop so the row stays compact. */}
-        {homepageSections.hotDeals && hotDeals.length > 0 && (
+        {homepageSections.hotDeals && (loading || hotDeals.length > 0) && (
           <section className="space-y-2">
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="flex items-center gap-2">
@@ -132,9 +137,27 @@ export const HomePage: React.FC = () => {
               </Link>
             </div>
             <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:gap-4">
-              {hotDeals.map((product) => (
-                <ProductCard key={product.id} product={product} className="w-[min(72vw,17rem)] shrink-0 snap-start sm:w-[15rem] lg:w-[16rem]" />
-              ))}
+              {loading && hotDeals.length === 0
+                ? Array.from({ length: 4 }).map((_, index) => (
+                    <div key={index} className="w-[min(72vw,17rem)] shrink-0 snap-start rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-2.5 pb-3 shadow-[var(--shadow-soft)] sm:w-[15rem] lg:w-[16rem]" aria-hidden="true">
+                      <div className="aspect-[4/5] w-full animate-pulse rounded-2xl bg-[var(--bg-soft)] lg:aspect-[5/4]" />
+                      <div className="mt-2.5 space-y-2 px-0.5">
+                        <div className="h-10 animate-pulse rounded bg-[var(--bg-soft)]" />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="h-5 w-20 animate-pulse rounded bg-[var(--bg-soft)]" />
+                          <div className="h-8 w-8 animate-pulse rounded-full bg-[var(--bg-soft)]" />
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                : hotDeals.map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      imageSizes="(max-width: 640px) 72vw, (max-width: 1024px) 15rem, 16rem"
+                      className="w-[min(72vw,17rem)] shrink-0 snap-start sm:w-[15rem] lg:w-[16rem]"
+                    />
+                  ))}
             </div>
           </section>
         )}
@@ -145,7 +168,7 @@ export const HomePage: React.FC = () => {
               All Products
             </h2>
             <div className="flex flex-wrap gap-2">
-              <select aria-label="Sort collection" value={catalogSort} onChange={event => setCatalogSort(event.target.value as typeof catalogSort)} className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]">
+              <select aria-label="Sort collection" value={catalogSort} onChange={event => { setCatalogSort(event.target.value as typeof catalogSort); setVisibleCount(INITIAL_VISIBLE_PRODUCTS); }} className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)]">
                 <option value="featured">Featured</option>
                 <option value="newest">Newest first</option>
                 <option value="price-low">Price: low to high</option>
@@ -165,9 +188,22 @@ export const HomePage: React.FC = () => {
               ))}
             </div>
           ) : displayedCollection.length > 0 ? (
-            <div className="grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-5">
-              {displayedCollection.map(product => <ProductCard key={product.id} product={product} />)}
-            </div>
+            <>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-5">
+                {visibleCollection.map(product => <ProductCard key={product.id} product={product} />)}
+              </div>
+              {visibleCount < displayedCollection.length && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount(count => Math.min(displayedCollection.length, count + PRODUCTS_PAGE_SIZE))}
+                    className="rounded-full border border-[var(--border-color)] bg-[var(--bg-card)] px-5 py-2.5 text-xs font-bold uppercase tracking-[0.12em] text-[var(--text-primary)] shadow-[var(--shadow-soft)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    Show more products ({displayedCollection.length - visibleCount} remaining)
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <div className="py-16 text-center text-sm text-[var(--text-subtle)]">
               No products found in the catalog.

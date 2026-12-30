@@ -1,60 +1,40 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import JavaScriptObfuscator from 'javascript-obfuscator';
 import path from 'path';
 import { defineConfig, type Plugin } from 'vite';
 
-const SKIP_OBFUSCATE_CHUNKS = new Set(['vendor', 'helmet', 'ui']);
-
-function obfuscateAppChunks(): Plugin {
+function inlineStylesheet(): Plugin {
   return {
-    name: 'obfuscate-app-chunks',
+    name: 'inline-stylesheet',
     apply: 'build',
     enforce: 'post',
-    generateBundle(_options, bundle) {
-      for (const item of Object.values(bundle)) {
-        if (item.type !== 'chunk' || !item.fileName.endsWith('.js')) continue;
-        if (SKIP_OBFUSCATE_CHUNKS.has(item.name)) continue;
-        if (
-          item.moduleIds.length > 0 &&
-          item.moduleIds.every((id) => id.includes('node_modules'))
-        ) {
-          continue;
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const bundle = ctx.bundle;
+        if (!bundle) return html;
+        let output = html;
+        for (const [fileName, item] of Object.entries(bundle)) {
+          if (item.type !== 'asset' || !fileName.endsWith('.css')) continue;
+          if (!output.includes(fileName)) continue;
+          const source = typeof item.source === 'string'
+            ? item.source
+            : Buffer.from(item.source).toString('utf8');
+          const escapedFileName = fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const linkPattern = new RegExp(`\\s*<link[^>]*href="[^"]*${escapedFileName}"[^>]*>`, 'g');
+          output = output.replace(linkPattern, '');
+          output = output.replace('</head>', `    <style>${source}</style>\n  </head>`);
+          delete bundle[fileName];
         }
-
-        const result = JavaScriptObfuscator.obfuscate(item.code, {
-          compact: true,
-          identifierNamesGenerator: 'hexadecimal',
-          ignoreImports: true,
-          renameGlobals: false,
-          selfDefending: false,
-          simplify: true,
-          sourceMap: false,
-          splitStrings: false,
-          stringArray: true,
-          stringArrayEncoding: ['base64'],
-          stringArrayRotate: true,
-          stringArrayShuffle: true,
-          stringArrayThreshold: 0.75,
-          target: 'browser',
-          transformObjectKeys: false,
-          unicodeEscapeSequence: false,
-          disableConsoleOutput: false,
-          debugProtection: false,
-          deadCodeInjection: false,
-          controlFlowFlattening: false,
-          numbersToExpressions: false,
-        });
-
-        item.code = result.getObfuscatedCode();
-      }
+        return output;
+      },
     },
   };
 }
 
 export default defineConfig(({ command }) => {
   return {
-    plugins: [react(), tailwindcss(), obfuscateAppChunks()],
+    plugins: [react(), tailwindcss(), inlineStylesheet()],
     esbuild: command === 'build' ? { drop: ['console', 'debugger'] } : undefined,
     resolve: {
       alias: {
@@ -86,9 +66,6 @@ export default defineConfig(({ command }) => {
               return 'vendor';
             }
             if (id.includes('react-helmet-async')) return 'helmet';
-            if (id.includes('lucide-react') || id.includes('motion') || id.includes('framer-motion')) {
-              return 'ui';
-            }
           },
         },
       },

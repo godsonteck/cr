@@ -27,6 +27,7 @@ import { useStore } from '../../../context/StoreContext';
 import { useAlert } from '../../../context/AlertContext';
 import { AdminNotification, FlashDeal, PromoCode, Product, StoreSettings, Customer, Order } from '../../../types';
 import { api } from '../../../lib/api';
+import { uploadImageToR2 } from '../../../lib/r2Upload';
 import { CustomerDetailDrawer } from '../components/CustomerDetailDrawer';
 import { SendEmailModal } from '../components/SendEmailModal';
 import { getGeneratedAdminNotifications } from '../adminNotifications';
@@ -43,24 +44,11 @@ const buttonClass = 'clay-btn-primary';
 
 const mutedButton = 'clay-btn-secondary';
 
-const optimizeUploadedImage = (file: File, maxDimension = 1600): Promise<string> => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => {
-    const image = new Image();
-    image.onload = () => {
-      const scale = Math.min(1, maxDimension / Math.max(image.width, image.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', 0.82));
-    };
-    image.onerror = () => reject(new Error('Image could not be processed'));
-    image.src = String(reader.result || '');
-  };
-  reader.onerror = () => reject(new Error('Image could not be read'));
-  reader.readAsDataURL(file);
-});
+const uploadSettingImage = async (file: File): Promise<string> => {
+  const adminToken = localStorage.getItem('admin_auth_token');
+  if (!adminToken) throw new Error('Administrator session required');
+  return uploadImageToR2(file, adminToken);
+};
 
 // ─── Shared layout components ─────────────────────────────────────────────────
 
@@ -1601,7 +1589,7 @@ export function AdminSettingsScreen() {
       return;
     }
     try {
-      const optimizedImage = await optimizeUploadedImage(file);
+      const optimizedImage = await uploadSettingImage(file);
       setLogoPreview(optimizedImage);
       update('storeLogo', optimizedImage);
       showAlert('Logo selected - save settings to apply', 'info');
@@ -1633,7 +1621,7 @@ export function AdminSettingsScreen() {
         showAlert('Hero images must be wide landscape images, at least 16:10.', 'error');
         return;
       }
-      const optimizedImage = await optimizeUploadedImage(file);
+      const optimizedImage = await uploadSettingImage(file);
       setHeroImagePreview(optimizedImage);
       update('heroImage', optimizedImage);
       showAlert('Hero image selected - save settings to apply', 'info');
