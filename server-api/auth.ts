@@ -6,7 +6,14 @@ import { db } from '../src/database.js';
 import { adminSessions, passwordResetTokens, users, orders } from '../src/db/schema.js';
 import { requireAuth, signToken } from './_auth.js';
 import { getPaystackSecretKey } from './_paystack.js';
-import { checkRateLimit, getClientIp } from './_ratelimit.js';
+import {
+  enforceRateLimits,
+  getClientIp,
+  normalizeRateLimitEmail,
+  standardLimitSpecs,
+  type RateLimitDecision,
+  type RateLimitSpec,
+} from './_ratelimit.js';
 import { scheduleWelcomeEmail } from './_customer-emails.js';
 import { getEmailConfig, sendEmail } from './_email.js';
 import { logEmail } from './_email-log.js';
@@ -45,6 +52,26 @@ const paystackInitializeSchema = z.object({
   orderId: z.string().uuid(),
   callbackUrl: z.string().url(),
 });
+
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+
+/** Apply a distributed rate-limit decision, writing Retry-After on rejection. */
+function rejectIfLimited(
+  res: VercelResponse,
+  decision: RateLimitDecision,
+  message: string,
+): boolean {
+  if (decision.allowed) return false;
+  res.setHeader('Retry-After', String(decision.retryAfterSeconds));
+  res.status(429).json({ error: message });
+  return true;
+}
+
+async function enforce(specs: RateLimitSpec[]): Promise<RateLimitDecision> {
+  return enforceRateLimits(specs);
+}
+
 function stripPassword(user: typeof users.$inferSelect) {
   const { passwordHash, ...safeUser } = user;
   return safeUser;
@@ -114,24 +141,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (method === 'POST') {
-      // Rate-limit login attempts per IP and target account
+      // Every authentication action is limited by the target under attack
+      // (email address, reset token, account) as well as a per-IP bucket and
+      // an endpoint-wide cap. Limits live in Postgres, so rotating IPs or
+      // hitting a different serverless instance does not reset them.
       const clientIp = getClientIp(req.headers as Record<string, string | string[] | undefined>);
       const action = typeof query.action === 'string' ? query.action : 'customer';
-      const rl = checkRateLimit(`auth:${clientIp}:${action}`, 10, 15 * 60 * 1000);
-      if (!rl.allowed) {
-        res.setHeader('Retry-After', Math.ceil((rl.resetAt - Date.now()) / 1000).toString());
-        return res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes and try again.' });
-      }
-      if (action === 'admin' || action === 'customer') {
-        const targetEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-        if (targetEmail) {
-          const emailLimit = checkRateLimit(`auth-email:${action}:${targetEmail}`, action === 'admin' ? 8 : 15, 15 * 60 * 1000);
-          if (!emailLimit.allowed) {
-            res.setHeader('Retry-After', Math.ceil((emailLimit.resetAt - Date.now()) / 1000).toString());
-            return res.status(429).json({ error: 'Too many login attempts for this account. Please wait 15 minutes and try again.' });
-          }
-        }
-      }
 
       if (action === 'forgot-password') {
         const genericMessage = 'If an account matches that email, we have sent password reset instructions.';
@@ -139,13 +154,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!parsed.success) {
           return res.status(400).json({ error: 'Please enter a valid email address.' });
         }
-        const email = parsed.data.email.toLowerCase();
+        const email = normalizeRateLimitEmail(parsed.data.email);
 
-        // Do not let repeated requests spam a mailbox. Always answer generically
-        // so this endpoint cannot be used to discover registered addresses.
-        const emailLimit = checkRateLimit(`auth-forgot-email:${email}`, 3, 15 * 60 * 1000);
-        if (!emailLimit.allowed) {
-          return res.status(200).json({ ok: true, message: genericMessage });
+        // 3 reset emails per address per hour, no matter how many IPs or
+        // instances the requests come from, plus per-IP and endpoint caps.
+        // Limits are consumed before checking whether the account exists, so
+        // 429 responses cannot be used to discover registered addresses.
+        const decision = await enforce(standardLimitSpecs({
+          action: 'forgot',
+          ip: clientIp,
+          ipMax: 10,
+          windowMs: HOUR,
+          globalMax: 300,
+          targets: [{ name: 'email', target: email, max: 3 }],
+        }));
+        if (rejectIfLimited(res, decision, 'Too many password reset requests. Please wait before trying again.')) {
+          return;
         }
 
         try {
@@ -203,14 +227,42 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         const tokenHash = hashPasswordResetToken(parsed.data.token);
+        const resetDecision = await enforce(standardLimitSpecs({
+          action: 'reset',
+          ip: clientIp,
+          ipMax: 20,
+          windowMs: 15 * MINUTE,
+          globalMax: 300,
+          targets: [{ name: 'token', target: tokenHash, max: 10 }],
+        }));
+        if (rejectIfLimited(res, resetDecision, 'Too many password reset attempts. Please wait a few minutes and try again.')) {
+          return;
+        }
+
         const now = new Date();
+        // Check the token before running bcrypt so garbage tokens cannot burn CPU.
+        const [candidate] = await db
+          .select({ id: passwordResetTokens.id })
+          .from(passwordResetTokens)
+          .where(and(
+            eq(passwordResetTokens.tokenHash, tokenHash),
+            isNull(passwordResetTokens.usedAt),
+            gt(passwordResetTokens.expiresAt, now),
+          ))
+          .limit(1);
+        if (!candidate) {
+          return res.status(400).json({
+            error: 'This password reset link is invalid or has expired. Please request a new one.',
+          });
+        }
+
         const newPasswordHash = await bcrypt.hash(parsed.data.password, 12);
         const resetUser = await db.transaction(async (tx) => {
           const [claimed] = await tx
             .update(passwordResetTokens)
             .set({ usedAt: now })
             .where(and(
-              eq(passwordResetTokens.tokenHash, tokenHash),
+              eq(passwordResetTokens.id, candidate.id),
               isNull(passwordResetTokens.usedAt),
               gt(passwordResetTokens.expiresAt, now),
             ))
@@ -248,8 +300,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           return res.status(400).json({ error: 'Invalid admin credentials', details: parsed.error.flatten() });
         }
 
-        const email = parsed.data.email.trim().toLowerCase();
+        const email = normalizeRateLimitEmail(parsed.data.email);
         const { pin } = parsed.data;
+
+        // 8 PIN attempts per admin account per 15 minutes regardless of IP,
+        // plus per-IP and endpoint-wide guards against credential stuffing.
+        const adminDecision = await enforce(standardLimitSpecs({
+          action: 'admin-login',
+          ip: clientIp,
+          ipMax: 10,
+          windowMs: 15 * MINUTE,
+          globalMax: 300,
+          targets: [{ name: 'email', target: email, max: 8 }],
+        }));
+        if (rejectIfLimited(res, adminDecision, 'Too many login attempts. Please wait 15 minutes and try again.')) {
+          return;
+        }
 
         let [admin] = await db
           .select()
@@ -257,25 +323,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .where(eq(adminSessions.email, email))
           .limit(1);
 
-        // Bootstrap the configured first admin if production was deployed
-        // before the database seed ran. Existing accounts remain authoritative.
-        const initialPin = process.env.ADMIN_INITIAL_PIN?.trim();
-        const initialEmail = (process.env.ADMIN_EMAIL || 'admin@crcosmetics.com').trim().toLowerCase();
-        if (initialPin && email === initialEmail && pin === initialPin) {
-          const initialPinHash = await bcrypt.hash(initialPin, 12);
-          if (!admin) {
-            [admin] = await db.insert(adminSessions).values({
-              adminName: 'CR Admin',
-              adminRole: 'Super Admin',
-              email: initialEmail,
-              pinHash: initialPinHash,
-              isActive: true,
-            }).onConflictDoNothing().returning();
-          } else if (!admin.lastLoginAt && !await bcrypt.compare(pin, admin.pinHash)) {
-            [admin] = await db.update(adminSessions)
-              .set({ pinHash: initialPinHash, isActive: true })
-              .where(eq(adminSessions.id, admin.id))
-              .returning();
+        // Bootstrap the very first admin only when no admin account exists at
+        // all (for example a fresh deployment before seeding). Existing admin
+        // accounts are always authoritative and can never be overwritten by
+        // environment credentials.
+        if (!admin) {
+          const initialPin = process.env.ADMIN_INITIAL_PIN?.trim();
+          const initialEmail = (process.env.ADMIN_EMAIL || 'admin@crcosmetics.com').trim().toLowerCase();
+          if (initialPin && initialPin.length >= 8 && email === initialEmail && pin === initialPin) {
+            const [anyAdmin] = await db.select({ id: adminSessions.id }).from(adminSessions).limit(1);
+            if (!anyAdmin) {
+              const initialPinHash = await bcrypt.hash(initialPin, 12);
+              [admin] = await db.insert(adminSessions).values({
+                adminName: 'CR Admin',
+                adminRole: 'Super Admin',
+                email: initialEmail,
+                pinHash: initialPinHash,
+                isActive: true,
+              }).onConflictDoNothing().returning();
+            }
           }
         }
 
@@ -314,6 +380,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const clientId = (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
         if (!parsed.success || !clientId) return res.status(500).json({ error: 'Google sign-in is not configured on the server' });
 
+        const googleDecision = await enforce(standardLimitSpecs({
+          action: 'google-login',
+          ip: clientIp,
+          ipMax: 20,
+          windowMs: 15 * MINUTE,
+          globalMax: 300,
+        }));
+        if (rejectIfLimited(res, googleDecision, 'Too many sign-in attempts. Please wait a few minutes and try again.')) {
+          return;
+        }
+
         const googleResponse = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(parsed.data.credential)}`);
         if (!googleResponse.ok) return res.status(401).json({ error: 'Google credential could not be verified' });
         const googleUser = await googleResponse.json() as { sub?: string; email?: string; email_verified?: string | boolean; name?: string; aud?: string | string[]; iss?: string };
@@ -348,6 +425,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // Strip BOM (U+FEFF) and whitespace that PowerShell stdin may inject
         const secretKey = getPaystackSecretKey();
         if (!parsed.success) return res.status(400).json({ error: 'A valid pending order is required for Paystack checkout.' });
+
+        const paystackDecision = await enforce(standardLimitSpecs({
+          action: 'paystack-init',
+          ip: clientIp,
+          ipMax: 30,
+          windowMs: 15 * MINUTE,
+          globalMax: 300,
+          targets: [{ name: 'order', target: parsed.data.orderId, max: 10 }],
+        }));
+        if (rejectIfLimited(res, paystackDecision, 'Too many payment attempts. Please wait a few minutes and try again.')) {
+          return;
+        }
+
         if (!isAllowedCallbackUrl(parsed.data.callbackUrl, req)) {
           return res.status(400).json({ error: 'Invalid payment callback URL.' });
         }
@@ -387,7 +477,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: 'Invalid credentials', details: parsed.error.flatten() });
       }
 
-      const { email, password } = parsed.data;
+      const email = normalizeRateLimitEmail(parsed.data.email);
+      const { password } = parsed.data;
+
+      // 10 failed-or-not attempts per customer account per 15 minutes
+      // regardless of IP, plus per-IP and endpoint-wide guards.
+      const loginDecision = await enforce(standardLimitSpecs({
+        action: 'customer-login',
+        ip: clientIp,
+        ipMax: 20,
+        windowMs: 15 * MINUTE,
+        globalMax: 600,
+        targets: [{ name: 'email', target: email, max: 10 }],
+      }));
+      if (rejectIfLimited(res, loginDecision, 'Too many login attempts. Please wait 15 minutes and try again.')) {
+        return;
+      }
+
       const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
 
       if (!user || !user.isActive) {

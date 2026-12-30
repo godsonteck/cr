@@ -46,8 +46,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(403).json({ error: 'Only Super Admins can create team accounts' });
       }
       const { fullName, email, phone, role, pin } = req.body || {};
-      if (!fullName || !email || !pin || String(pin).length < 4) {
-        return res.status(400).json({ error: 'Name, email, and a PIN of at least 4 characters are required' });
+      const pinValue = pin == null ? '' : String(pin);
+      if (!fullName || !email || pinValue.length < 8 || pinValue.length > 128) {
+        return res.status(400).json({ error: 'Name, email, and a PIN of at least 8 characters are required' });
       }
       const pinHash = await bcrypt.hash(String(pin), 12);
       const [created] = await db.insert(adminSessions).values({
@@ -73,6 +74,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ error: 'You cannot change your own role or deactivate your own account' });
       }
       if (pin) {
+        if (String(pin).length < 8 || String(pin).length > 128) {
+          return res.status(400).json({ error: 'New PIN must be at least 8 characters' });
+        }
         if (!currentPin || !(await bcrypt.compare(String(currentPin), target.pinHash))) {
           return res.status(401).json({ error: 'Current PIN is incorrect' });
         }

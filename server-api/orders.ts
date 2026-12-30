@@ -11,7 +11,13 @@ import {
   sendOrderConfirmationEmails,
   sendOrderStatusUpdateEmail,
 } from './_order-notifications.js';
-import { checkRateLimit, getClientIp } from './_ratelimit.js';
+import {
+  enforceRateLimits,
+  getClientIp,
+  normalizeRateLimitEmail,
+  normalizeRateLimitPhone,
+  standardLimitSpecs,
+} from './_ratelimit.js';
 
 import { randomBytes } from 'crypto';
 
@@ -30,7 +36,7 @@ const orderCreateSchema = z.object({
       inStock: z.boolean(),
       stockCount: z.coerce.number().int().min(0),
     }),
-    quantity: z.number().int().positive(),
+    quantity: z.number().int().positive().max(100),
     selectedOption: z.string().optional(),
     selectedVariant: z.object({
       id: z.string(),
@@ -39,7 +45,7 @@ const orderCreateSchema = z.object({
       originalPrice: z.coerce.number().nullable().optional(),
       inStock: z.boolean(),
     }).optional(),
-  })).min(1),
+  })).min(1).max(50),
   subtotal: z.coerce.number().positive(),
   shippingFee: z.coerce.number().min(0),
   discount: z.coerce.number().min(0).default(0),
@@ -304,8 +310,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!z.string().uuid().safeParse(orderId).success || guestCheckoutKey.length < 12 || guestCheckoutKey.length > 160) {
           return res.status(400).json({ error: 'A valid guest tracking link is required.' });
         }
-        const rateLimit = checkRateLimit(`guest-track:${getClientIp(req.headers)}`, 30, 60 * 60 * 1000);
-        if (!rateLimit.allowed) return res.status(429).json({ error: 'Too many tracking attempts. Please try again later.' });
+        const trackDecision = await enforceRateLimits(standardLimitSpecs({
+          action: 'guest-track',
+          ip: getClientIp(req.headers),
+          ipMax: 30,
+          windowMs: 60 * 60 * 1000,
+          globalMax: 1000,
+          targets: [{ name: 'order', target: orderId, max: 20 }],
+        }));
+        if (!trackDecision.allowed) {
+          res.setHeader('Retry-After', String(trackDecision.retryAfterSeconds));
+          return res.status(429).json({ error: 'Too many tracking attempts. Please try again later.' });
+        }
         const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
         if (!order || order.userId || order.idempotencyKey !== guestCheckoutKey) return res.status(404).json({ error: 'Order not found.' });
         const { adminNotes, idempotencyKey, paymentReference, paymentSenderPhone, cashierName, userId, ...guestOrder } = order;
@@ -324,7 +340,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (auth.role !== 'admin' && order.userId !== auth.sub) {
           return res.status(403).json({ error: 'You do not have access to this order' });
         }
-        return res.status(200).json(order);
+        return res.status(200).json(auth.role === 'admin' ? order : sanitizeOrderForCustomer(order));
       }
 
       if (orderNumber && typeof orderNumber === 'string') {
@@ -335,7 +351,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (auth.role !== 'admin' && order.userId !== auth.sub) {
           return res.status(403).json({ error: 'You do not have access to this order' });
         }
-        return res.status(200).json(order);
+        return res.status(200).json(auth.role === 'admin' ? order : sanitizeOrderForCustomer(order));
       }
 
       const paymentReference = query.paymentReference || query.reference;
@@ -348,7 +364,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           if (auth.role !== 'admin' && order.userId !== auth.sub) {
             return res.status(403).json({ error: 'You do not have access to this order' });
           }
-          return res.status(200).json(order);
+          return res.status(200).json(auth.role === 'admin' ? order : sanitizeOrderForCustomer(order));
         }
       }
 
@@ -537,19 +553,52 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (isPosOrder && !['Super Admin', 'Store Manager', 'Cashier'].includes(auth?.adminRole || '')) {
         return res.status(403).json({ error: 'This account cannot record POS sales.' });
       }
-      if (isWhatsAppOrder) {
-        const rateLimit = checkRateLimit(`whatsapp-order:${getClientIp(req.headers)}`, 10, 60 * 60 * 1000);
-        if (!rateLimit.allowed) return res.status(429).json({ error: 'Too many order attempts. Please try again later.' });
-      }
-      if (isPaystackPrepare) {
-        const rateLimit = checkRateLimit(`checkout:${auth?.sub || getClientIp(req.headers)}`, 5, 15 * 60 * 1000);
-        if (!rateLimit.allowed) return res.status(429).json({ error: 'Too many checkout attempts. Please try again later.' });
-      }
       const parsed = orderCreateSchema.safeParse(body);
       if (!parsed.success) {
         const validationMessage = describeValidationError(parsed.error);
         console.warn('Invalid order data:', validationMessage);
         return res.status(400).json({ error: `Invalid order data: ${validationMessage}`, details: parsed.error.flatten() });
+      }
+
+      // Distributed limits keyed by the customer/contact under attack, not just
+      // by IP: rotating IPs cannot bypass the per-email, per-phone, per-account
+      // or endpoint-wide caps.
+      const orderEmail = normalizeRateLimitEmail(parsed.data.shippingAddress.email || auth?.email || '');
+      const orderPhone = normalizeRateLimitPhone(parsed.data.shippingAddress.phone || '');
+      if (isWhatsAppOrder) {
+        const decision = await enforceRateLimits(standardLimitSpecs({
+          action: 'whatsapp-order',
+          ip: getClientIp(req.headers),
+          ipMax: 10,
+          windowMs: 60 * 60 * 1000,
+          globalMax: 100,
+          targets: [
+            { name: 'email', target: orderEmail, max: 5 },
+            { name: 'phone', target: orderPhone || `none:${orderEmail}`, max: 5 },
+          ],
+        }));
+        if (!decision.allowed) {
+          res.setHeader('Retry-After', String(decision.retryAfterSeconds));
+          return res.status(429).json({ error: 'Too many order attempts. Please try again later.' });
+        }
+      }
+      if (isPaystackPrepare) {
+        const decision = await enforceRateLimits(standardLimitSpecs({
+          action: 'checkout',
+          ip: getClientIp(req.headers),
+          ipMax: 20,
+          windowMs: 15 * 60 * 1000,
+          globalMax: 60,
+          targets: [
+            ...(auth?.sub ? [{ name: 'account', target: auth.sub, max: 5 }] : []),
+            { name: 'email', target: orderEmail, max: 5 },
+            { name: 'phone', target: orderPhone || `none:${orderEmail}`, max: 5 },
+          ],
+        }));
+        if (!decision.allowed) {
+          res.setHeader('Retry-After', String(decision.retryAfterSeconds));
+          return res.status(429).json({ error: 'Too many checkout attempts. Please try again later.' });
+        }
       }
       if (isWhatsAppOrder && parsed.data.paymentMethod !== 'cash-on-delivery') {
         return res.status(400).json({ error: 'WhatsApp orders must be confirmed with the store before payment.' });
@@ -567,6 +616,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if ((isPosOrder || isPaystackPrepare) && parsed.data.idempotencyKey) {
         const [existingOrder] = await db.select().from(orders).where(eq(orders.idempotencyKey, parsed.data.idempotencyKey)).limit(1);
         if (existingOrder) {
+          // Idempotency keys are scoped to their channel: a POS key can only
+          // replay a POS sale, and a web checkout key cannot read a POS order.
+          if (isPosOrder && existingOrder.orderSource !== 'pos') {
+            return res.status(409).json({ error: 'This sale identifier is already in use.' });
+          }
+          if (isPaystackPrepare && existingOrder.orderSource === 'pos') {
+            return res.status(409).json({ error: 'This checkout key is already in use.' });
+          }
           if (isPaystackPrepare) {
             if (existingOrder.userId !== (auth?.sub || null)) {
               return res.status(409).json({ error: 'This checkout key is already in use.' });
@@ -811,7 +868,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if ((isPosOrder || isPaystackPrepare) && parsed.data.idempotencyKey) {
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${parsed.data.idempotencyKey}))`);
           const [existing] = await tx.select().from(orders).where(eq(orders.idempotencyKey, parsed.data.idempotencyKey)).limit(1);
-          if (existing) return { order: existing, replayed: true };
+          if (existing) {
+            if (isPosOrder && existing.orderSource !== 'pos') {
+              throw new Error('This sale identifier is already in use.');
+            }
+            if (isPaystackPrepare && existing.orderSource === 'pos') {
+              throw new Error('This checkout key is already in use.');
+            }
+            return { order: existing, replayed: true };
+          }
         }
         // Re-fetch flash deal inside the transaction to validate expiry atomically
         const [activeDeal] = await tx.select().from(flashDeals)
@@ -1100,6 +1165,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const productMap = new Map(lockedProducts.map(product => [product.id, product]));
 
         for (const order of targetOrders) {
+          // Refunded POS sales and failed Paystack orders already had their
+          // stock restored; never restock them a second time on deletion.
+          if (order.status === 'Refunded' || order.paymentStatus === 'failed') continue;
           for (const item of order.items) {
             const product = productMap.get(item.product.id);
             if (!product) continue;
@@ -1138,7 +1206,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (error: any) {
     console.error('Orders API error:', error);
-    if (typeof error?.message === 'string' && /just sold out|pricing changed during checkout|usage limit has been reached/i.test(error.message)) {
+    if (typeof error?.message === 'string' && /just sold out|pricing changed during checkout|usage limit has been reached|already in use/i.test(error.message)) {
       return res.status(409).json({ error: error.message });
     }
     return res.status(500).json({ error: 'Internal server error' });

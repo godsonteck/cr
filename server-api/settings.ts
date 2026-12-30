@@ -6,10 +6,14 @@ import { z } from 'zod';
 import { requireAdmin } from './_auth.js';
 import handleAdminAccounts from './_admin-accounts.js';
 
-// Pattern for sensitive keys that should never be exposed without admin authentication
-const SENSITIVE_KEY_PATTERN = /(?:secret|private|token|password|pin|credential|api[_-]?key)/i;
+// Patterns for sensitive keys that should never be exposed without admin
+// authentication. "pin" is matched as a word/camelCase token so ordinary
+// settings such as "shippingFee" or "productShippingMessage" stay public.
+const SENSITIVE_KEY_PATTERN = /(?:secret|private|token|password|credential|api[_-]?key|apikey)/i;
+const SENSITIVE_PIN_PATTERN = /(?:^|[_-]|[a-z0-9])[Pp]in(?:$|[_-]|[A-Z])/;
 
-const isSensitiveSettingKey = (key: string) => SENSITIVE_KEY_PATTERN.test(key);
+const isSensitiveSettingKey = (key: string) =>
+  SENSITIVE_KEY_PATTERN.test(key) || SENSITIVE_PIN_PATTERN.test(key);
 
 const settingUpdateSchema = z.object({
   key: z.string().min(1).max(100),

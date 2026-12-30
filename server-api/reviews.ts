@@ -4,6 +4,7 @@ import { reviews, products, orders, reviewHelpfulVotes } from '../src/db/schema.
 import { eq, desc, and, sql, avg, count } from 'drizzle-orm';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from './_auth.js';
+import { enforceRateLimits, getClientIp, standardLimitSpecs } from './_ratelimit.js';
 
 const safeReviewImageSchema = z.string().trim().max(2_800_000).refine(
   value => /^https:\/\/[^\s<>"]+$/i.test(value) || /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value),
@@ -14,7 +15,7 @@ const reviewCreateSchema = z.object({
   productId: z.string().min(1),
   rating: z.number().int().min(1).max(5),
   title: z.string().max(200).optional(),
-  comment: z.string().min(1),
+  comment: z.string().min(1).max(5000),
   skinType: z.string().max(50).optional(),
   images: z.array(safeReviewImageSchema).max(5).optional().default([]),
 });
@@ -172,6 +173,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const parsed = reviewCreateSchema.safeParse(body);
       if (!parsed.success) {
         return res.status(400).json({ error: 'Invalid review data', details: parsed.error.flatten() });
+      }
+
+      // 2 reviews per product and 5 per account per hour regardless of IP,
+      // plus per-IP and endpoint-wide caps to stop rating manipulation.
+      const reviewDecision = await enforceRateLimits(standardLimitSpecs({
+        action: 'review-create',
+        ip: getClientIp(req.headers),
+        ipMax: 10,
+        windowMs: 60 * 60 * 1000,
+        globalMax: 100,
+        targets: [
+          { name: 'account', target: auth.sub, max: 5 },
+          { name: 'account-product', target: `${auth.sub}:${parsed.data.productId}`, max: 2 },
+        ],
+      }));
+      if (!reviewDecision.allowed) {
+        res.setHeader('Retry-After', String(reviewDecision.retryAfterSeconds));
+        return res.status(429).json({ error: 'Too many review submissions. Please try again later.' });
       }
 
       const [product] = await db.select({ id: products.id }).from(products).where(eq(products.id, parsed.data.productId)).limit(1);

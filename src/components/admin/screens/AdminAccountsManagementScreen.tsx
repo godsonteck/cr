@@ -226,8 +226,8 @@ export const AdminAccountsManagementScreen: React.FC = () => {
     const phone = String(form.get('phone') || '').trim();
     const pin = String(form.get('pin') || '').trim();
     const role = String(form.get('role') || 'admin') as AdminAccount['role'];
-    if (!fullName || !email || !phone || pin.length < 4) {
-      showAlert('Name, email, phone, and a PIN of at least 4 characters are required', 'error');
+    if (!fullName || !email || !phone || pin.length < 8) {
+      showAlert('Name, email, phone, and a PIN of at least 8 characters are required', 'error');
       return;
     }
     if (safeAccounts.some(a => a?.email && a.email.toLowerCase() === email)) {
@@ -283,7 +283,7 @@ export const AdminAccountsManagementScreen: React.FC = () => {
             <input name="fullName" placeholder="Full name" required className={inputCls} />
             <input name="email" type="email" placeholder="Email address" required className={inputCls} />
             <input name="phone" placeholder="Phone number" required className={inputCls} />
-            <input name="pin" type="password" inputMode="numeric" minLength={4} placeholder="Temporary PIN" required className={inputCls} />
+            <input name="pin" type="password" minLength={8} maxLength={128} placeholder="Temporary PIN (min 8 chars)" required className={inputCls} />
             <select name="role" defaultValue="admin" className={inputCls}>
               <option value="admin">Inventory Dispatcher</option>
               <option value="cashier">POS Cashier</option>

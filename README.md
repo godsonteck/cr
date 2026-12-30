@@ -199,6 +199,28 @@ The project includes a Vercel rewrite for `/sitemap.xml` to the API route `/api/
 - Admin and customer routes enforce auth checks on the server side.
 - Order creation is performed within a transaction to prevent stock oversells.
 - Sensitive environment values should never be committed to the repository.
+- Sensitive settings are hidden from the public `/api/settings` response, while ordinary keys such as `standardShippingFee` stay public (previously they were misclassified because "shipping" contains the letters "pin").
+- Rich variation descriptions are sanitized on the server and again in the admin editor before being rendered.
+- Admin PINs must be at least 8 characters for new accounts and PIN changes. Legacy shorter PINs can still sign in until changed.
+
+### Rate limiting
+
+Security-sensitive limits are stored in the `rate_limits` table (Postgres), so they apply across all Vercel instances and all source IPs:
+
+| Action | Target limits | Per-IP / endpoint caps |
+| --- | --- | --- |
+| Forgot password | 3 per email per hour | 10 per IP per hour, 300 per hour overall |
+| Customer login | 10 per email per 15 min | 20 per IP, 600 overall per 15 min |
+| Admin login | 8 per admin email per 15 min | 10 per IP, 300 overall per 15 min |
+| Reset password | 10 per reset token per 15 min | 20 per IP, 300 overall per 15 min |
+| Registration | 3 per email and 3 per phone per hour | 10 per IP, 100 overall per hour |
+| Password change | 5 per account per 15 min | 10 per IP, 200 overall per 15 min |
+| Reviews | 2 per product and 5 per account per hour | 10 per IP, 100 overall per hour |
+| Checkout prepare | 5 per email/phone/account per 15 min | 20 per IP, 60 overall per 15 min |
+| WhatsApp order | 5 per email and 5 per phone per hour | 10 per IP, 100 overall per hour |
+| Guest tracking | 20 per order per hour | 30 per IP, 1000 overall per hour |
+
+Limits are consumed before account existence checks, so `429` responses never reveal whether an email or phone number is registered. `Retry-After` is set on every rate-limited response.
 
 ## Project structure
 

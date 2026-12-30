@@ -266,6 +266,22 @@ async function runMigration() {
   }
   console.log('✅ Password reset schema verified');
 
+  // Distributed rate limiting: target-based buckets that hold across IPs and
+  // serverless instances (email, phone, reset token, account, endpoint-wide).
+  for (const rateLimitSql of [
+    `CREATE TABLE IF NOT EXISTS "rate_limits" (
+      "key" varchar(255) PRIMARY KEY NOT NULL,
+      "count" integer DEFAULT 0 NOT NULL,
+      "expires_at" timestamp NOT NULL,
+      "created_at" timestamp DEFAULT now() NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS "rate_limits_expires_at_idx" ON "rate_limits" ("expires_at")`,
+  ]) {
+    try { await db.execute(rateLimitSql); }
+    catch (e: any) { console.error('Rate limit schema error:', e.message); }
+  }
+  console.log('✅ Rate limit schema verified');
+
   // Ensure Row Level Security is enabled on every public table and revoke
   // direct Data API privileges from anon and authenticated roles.
   await db.execute(`

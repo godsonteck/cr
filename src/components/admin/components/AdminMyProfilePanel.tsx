@@ -208,8 +208,8 @@ export const AdminMyProfilePanel: React.FC<AdminMyProfilePanelProps> = ({ isOpen
       showAlert('Please enter your current password / PIN.', 'error');
       return;
     }
-    if (newPin.length < 4) {
-      showAlert('New password / PIN must be at least 4 characters.', 'error');
+    if (newPin.length < 8) {
+      showAlert('New password / PIN must be at least 8 characters.', 'error');
       return;
     }
     if (newPin !== confirmPin) {
@@ -506,7 +506,9 @@ export const AdminMyProfilePanel: React.FC<AdminMyProfilePanelProps> = ({ isOpen
                     required
                     value={newPin}
                     onChange={e => setNewPin(e.target.value)}
-                    placeholder="Min 4 characters"
+                    minLength={8}
+                    maxLength={128}
+                    placeholder="Min 8 characters"
                     className="neu-input w-full pl-9 pr-10 py-2.5 text-sm font-medium"
                   />
                   <button

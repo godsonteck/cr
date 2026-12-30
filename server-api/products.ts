@@ -4,6 +4,7 @@ import { categories, products, reviews } from '../src/db/schema.js';
 import { eq, and, or, ilike, desc, asc, sql, inArray, avg, count, SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { requireAdmin } from './_auth.js';
+import { sanitizeRichHtml } from './_sanitize.js';
 
 export const config = {
   api: {
@@ -52,7 +53,7 @@ const variantItemSchema = z.object({
   stockCount: z.union([z.number(), z.string()]).optional().nullable().transform(v =>
     v == null ? 0 : Number(v)
   ),
-  description: z.string().trim().min(1).max(10_000),
+  description: z.string().trim().min(1).max(10_000).transform(sanitizeRichHtml),
   barcode: z.string().trim().max(128).optional().nullable().transform(v => v || undefined),
   serialNumber: z.string().trim().max(128).optional().nullable().transform(v => v || undefined),
   options: z.record(z.string(), z.string()).optional().nullable(),

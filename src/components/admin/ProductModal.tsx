@@ -6,6 +6,7 @@ import { isValidProductImageUrl, uploadImageToR2 } from '../../lib/r2Upload';
 import { findInventoryMatches, type InventoryMatchResult } from '../../lib/inventoryMatch';
 import { AlertTriangle, ArrowRight, Check, Globe, Layers, Link as LinkIcon, Image as ImageIcon, Plus, RefreshCw, Save, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { api } from '../../lib/api';
+import { sanitizeRichHtml } from '../../lib/sanitizeHtml';
 
 interface ProductModalProps {
   isOpen: boolean;
@@ -102,11 +103,15 @@ const fieldClass = 'neu-input mt-1.5';
 
 const RichVariationDescription: React.FC<{ value: string; onChange: (value: string) => void; label: string }> = ({ value, onChange, label }) => {
   const editorRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (editorRef.current && editorRef.current.innerHTML !== value) editorRef.current.innerHTML = value; }, [value]);
-  const run = (command: string, commandValue?: string) => { editorRef.current?.focus(); document.execCommand(command, false, commandValue); onChange(editorRef.current?.innerHTML || ''); };
+  useEffect(() => {
+    if (!editorRef.current) return;
+    const safeValue = sanitizeRichHtml(value);
+    if (editorRef.current.innerHTML !== safeValue) editorRef.current.innerHTML = safeValue;
+  }, [value]);
+  const run = (command: string, commandValue?: string) => { editorRef.current?.focus(); document.execCommand(command, false, commandValue); onChange(sanitizeRichHtml(editorRef.current?.innerHTML || '')); };
   const addLink = () => { const url = window.prompt('Paste the full link (https://...)'); if (url && /^https?:\/\//i.test(url)) run('createLink', url); };
   const tools: Array<[string, string, string?]> = [['B', 'bold'], ['I', 'italic'], ['U', 'underline'], ['H2', 'formatBlock', 'h2'], ['• List', 'insertUnorderedList'], ['1. List', 'insertOrderedList'], ['Link', 'link'], ['Undo', 'undo'], ['Redo', 'redo'], ['Clear', 'removeFormat']];
-  return <div className="rounded-lg border border-stone-300 bg-white focus-within:border-[#B27A52] focus-within:ring-2 focus-within:ring-[#B27A52]/15"><div className="flex flex-wrap gap-1 border-b border-stone-200 bg-stone-50 p-1.5">{tools.map(([labelText, command, commandValue]) => <button key={labelText} type="button" title={labelText} onMouseDown={event => event.preventDefault()} onClick={() => command === 'link' ? addLink() : run(command, commandValue)} className="rounded px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-white hover:shadow-sm">{labelText}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label={label} aria-multiline="true" data-placeholder="Write the details for this exact variation…" onInput={event => onChange(event.currentTarget.innerHTML)} className="min-h-28 p-3 text-sm leading-6 text-stone-800 outline-none empty:before:pointer-events-none empty:before:text-stone-400 empty:before:content-[attr(data-placeholder)]" /></div>;
+  return <div className="rounded-lg border border-stone-300 bg-white focus-within:border-[#B27A52] focus-within:ring-2 focus-within:ring-[#B27A52]/15"><div className="flex flex-wrap gap-1 border-b border-stone-200 bg-stone-50 p-1.5">{tools.map(([labelText, command, commandValue]) => <button key={labelText} type="button" title={labelText} onMouseDown={event => event.preventDefault()} onClick={() => command === 'link' ? addLink() : run(command, commandValue)} className="rounded px-2 py-1 text-[11px] font-bold text-stone-700 hover:bg-white hover:shadow-sm">{labelText}</button>)}</div><div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label={label} aria-multiline="true" data-placeholder="Write the details for this exact variation…" onInput={event => onChange(sanitizeRichHtml(event.currentTarget.innerHTML))} className="min-h-28 p-3 text-sm leading-6 text-stone-800 outline-none empty:before:pointer-events-none empty:before:text-stone-400 empty:before:content-[attr(data-placeholder)]" /></div>;
 };
 
 export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, productToEdit, onSelectExistingProduct }) => {
@@ -597,7 +602,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
           stockCount: normalizedStock,
           inStock: normalizedStock > 0,
           image: variant.image || primaryImage,
-          description: variant.description?.trim() || '',
+          description: sanitizeRichHtml(variant.description || '').trim(),
           barcode: variant.barcode?.trim() || undefined,
           serialNumber: variant.serialNumber?.trim() || undefined,
         };

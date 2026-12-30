@@ -199,6 +199,16 @@ export const passwordResetTokens = pgTable('password_reset_tokens', {
   tokenHashIdx: uniqueIndex('password_reset_tokens_token_hash_idx').on(table.tokenHash),
 }));
 
+/** Distributed fixed-window rate limit buckets (see server-api/_ratelimit.ts). */
+export const rateLimits = pgTable('rate_limits', {
+  key: varchar('key', { length: 255 }).primaryKey(),
+  count: integer('count').notNull().default(0),
+  expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => ({
+  expiresAtIdx: index('rate_limits_expires_at_idx').on(table.expiresAt),
+}));
+
 export const orders = pgTable('orders', {
   id: uuid('id').primaryKey().defaultRandom(),
   orderNumber: varchar('order_number', { length: 50 }).notNull().unique(),

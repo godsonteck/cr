@@ -5,7 +5,13 @@ import { eq, desc, sql, ilike, or } from 'drizzle-orm';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { requireAdmin, requireAuth, signToken } from './_auth.js';
-import { checkRateLimit, getClientIp } from './_ratelimit.js';
+import {
+  enforceRateLimits,
+  getClientIp,
+  normalizeRateLimitEmail,
+  normalizeRateLimitPhone,
+  standardLimitSpecs,
+} from './_ratelimit.js';
 import { scheduleWelcomeEmail } from './_customer-emails.js';
 
 
@@ -15,7 +21,7 @@ const userCreateSchema = z.object({
   email: z.string().email(),
   fullName: z.string().min(1).max(100),
   phone: z.string().max(50).default(''),
-  password: z.string().min(8),
+  password: z.string().min(8).max(128),
 });
 
 const userProfileUpdateSchema = z.object({
@@ -54,13 +60,14 @@ const userProfileUpdateSchema = z.object({
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().optional(),
-  newPassword: z.string().min(8, 'New password must be at least 8 characters long'),
+  newPassword: z.string().min(8, 'New password must be at least 8 characters long').max(128),
 });
 
-function stripPassword(user: typeof users.$inferSelect) {
-  const { passwordHash, ...safeUser } = user;
+function stripPassword(user: typeof users.$inferSelect, includeAdminNotes = false) {
+  const { passwordHash, adminNotes, ...safeUser } = user;
   return {
     ...safeUser,
+    ...(includeAdminNotes ? { adminNotes } : {}),
     hasPassword: Boolean(passwordHash),
   };
 }
@@ -196,7 +203,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!user) {
           return res.status(404).json({ error: 'User not found' });
         }
-        return res.status(200).json(stripPassword(user));
+        return res.status(200).json(stripPassword(user, auth.role === 'admin'));
       }
 
       if (email && typeof email === 'string') {
@@ -212,7 +219,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (!user) {
           return res.status(404).json({ error: 'User not found' });
         }
-        return res.status(200).json(stripPassword(user));
+        return res.status(200).json(stripPassword(user, auth.role === 'admin'));
       }
 
       return res.status(400).json({ error: 'User ID or email is required' });
@@ -300,7 +307,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .orderBy(desc(orders.createdAt))
         .limit(50);
 
-      const safe = stripPassword(updated);
+      const safe = stripPassword(updated, auth.role === 'admin');
       return res.status(200).json({
         ...safe,
         orders: userOrders.map((o) => ({
@@ -322,15 +329,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const auth = await requireAuth(req, res);
         if (!auth) return;
 
-        const rateLimit = checkRateLimit(`password-change:${getClientIp(req.headers)}:${auth.sub}`, 5, 15 * 60 * 1000);
-        if (!rateLimit.allowed) {
-          res.setHeader('Retry-After', Math.ceil((rateLimit.resetAt - Date.now()) / 1000).toString());
-          return res.status(429).json({ error: 'Too many password change attempts. Please try again later.' });
-        }
-
         const parsed = changePasswordSchema.safeParse(body);
         if (!parsed.success) {
           return res.status(400).json({ error: 'Invalid password details', details: parsed.error.flatten() });
+        }
+
+        // 5 attempts per account per 15 minutes regardless of IP, plus per-IP
+        // and endpoint-wide guards.
+        const changeDecision = await enforceRateLimits(standardLimitSpecs({
+          action: 'password-change',
+          ip: getClientIp(req.headers),
+          ipMax: 10,
+          windowMs: 15 * 60 * 1000,
+          globalMax: 200,
+          targets: [{ name: 'user', target: auth.sub, max: 5 }],
+        }));
+        if (!changeDecision.allowed) {
+          res.setHeader('Retry-After', String(changeDecision.retryAfterSeconds));
+          return res.status(429).json({ error: 'Too many password change attempts. Please try again later.' });
         }
 
         const [user] = await db.select().from(users).where(eq(users.id, auth.sub)).limit(1);
@@ -356,18 +372,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       // Default POST: User Registration
-      const registrationLimit = checkRateLimit(`registration:${getClientIp(req.headers)}`, 5, 60 * 60 * 1000);
-      if (!registrationLimit.allowed) {
-        res.setHeader('Retry-After', Math.ceil((registrationLimit.resetAt - Date.now()) / 1000).toString());
-        return res.status(429).json({ error: 'Too many registration attempts. Please try again later.' });
-      }
       const parsed = userCreateSchema.safeParse(body);
       if (!parsed.success) {
         return res.status(400).json({ error: 'Invalid user registration data', details: parsed.error.flatten() });
       }
 
       const { password, ...userData } = parsed.data;
-      const cleanEmail = userData.email.trim().toLowerCase();
+      const cleanEmail = normalizeRateLimitEmail(userData.email);
+      const cleanPhone = normalizeRateLimitPhone(userData.phone) || `none:${cleanEmail}`;
+
+      // 3 signups per email and per phone number per hour regardless of IP,
+      // plus per-IP and endpoint-wide guards against mass account creation.
+      const registrationDecision = await enforceRateLimits(standardLimitSpecs({
+        action: 'registration',
+        ip: getClientIp(req.headers),
+        ipMax: 10,
+        windowMs: 60 * 60 * 1000,
+        globalMax: 100,
+        targets: [
+          { name: 'email', target: cleanEmail, max: 3 },
+          { name: 'phone', target: cleanPhone, max: 3 },
+        ],
+      }));
+      if (!registrationDecision.allowed) {
+        res.setHeader('Retry-After', String(registrationDecision.retryAfterSeconds));
+        return res.status(429).json({ error: 'Too many registration attempts. Please try again later.' });
+      }
 
       const existing = await db.select().from(users).where(eq(users.email, cleanEmail)).limit(1);
       if (existing[0]) {
