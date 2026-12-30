@@ -24,9 +24,17 @@ const {
   orderReceivedCustomerEmail,
   orderReceivedStoreEmail,
   orderStatusUpdateEmail,
+  passwordResetEmail,
   personalizeText,
   welcomeEmail,
 } = await import('../server-api/_email-templates.js');
+
+const {
+  buildPasswordResetUrl,
+  generatePasswordResetToken,
+  hashPasswordResetToken,
+  PASSWORD_RESET_TTL_MINUTES,
+} = await import('../server-api/_password-reset.js');
 
 const {
   computeNextRunAfter,
@@ -458,6 +466,38 @@ test('welcomeEmail greets the new customer with a shop link', () => {
   assert.ok(html.includes('Start shopping'));
 });
 
+test('passwordResetEmail includes a branded reset button, expiry and fallback link', () => {
+  const resetUrl = 'https://shop.example.com/reset-password?token=abc_DEF-123';
+  const { subject, html } = passwordResetEmail({
+    name: 'Ama Mensah',
+    resetUrl,
+    expiresInMinutes: PASSWORD_RESET_TTL_MINUTES,
+  });
+  assert.equal(subject, 'Reset your CR Cosmetics & Essentials password');
+  assert.ok(html.includes('Hi Ama,'));
+  assert.ok(html.includes('Reset your password'));
+  assert.ok(html.includes('Reset password'));
+  assert.ok(html.includes('expires in 60 minutes'));
+  assert.ok(html.includes(resetUrl.replace(/&/g, '&amp;')));
+  assert.ok(html.includes('If you did not request a password reset'));
+  assert.ok(html.includes('can only be used once'));
+});
+
+test('password reset tokens are random, URL-safe and stored as SHA-256 hashes', () => {
+  const first = generatePasswordResetToken();
+  const second = generatePasswordResetToken();
+  assert.notEqual(first, second);
+  assert.match(first, /^[A-Za-z0-9_-]{40,}$/);
+  assert.equal(hashPasswordResetToken(first), hashPasswordResetToken(first));
+  assert.notEqual(hashPasswordResetToken(first), hashPasswordResetToken(second));
+  assert.match(hashPasswordResetToken(first), /^[a-f0-9]{64}$/);
+  assert.equal(
+    buildPasswordResetUrl(first, 'https://shop.example.com/'),
+    `https://shop.example.com/reset-password?token=${encodeURIComponent(first)}`,
+  );
+  assert.equal(buildPasswordResetUrl(first, ''), '');
+});
+
 test('all email templates include the hosted company logo', () => {
   const emails = [
     orderReceivedCustomerEmail({ order: sampleOrder, trackingUrl }),
@@ -466,6 +506,10 @@ test('all email templates include the hosted company logo', () => {
     welcomeEmail({ name: 'Yaa Asantewaa' }),
     campaignEmail({ name: 'Ama Mensah', subject: 'Weekend offer', message: 'Hello there' }),
     customerMessageEmail({ name: 'Kofi Boateng', subject: 'Order update', message: 'Hello there' }),
+    passwordResetEmail({
+      name: 'Yaa Asantewaa',
+      resetUrl: 'https://shop.example.com/reset-password?token=abc',
+    }),
   ];
   for (const email of emails) {
     assert.ok(email.html.includes('<img src="https://shop.example.com/logo.jpeg"'));

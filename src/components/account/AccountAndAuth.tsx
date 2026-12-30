@@ -171,10 +171,127 @@ const AuthShell: React.FC<{ mode: 'signin' | 'signup'; children: React.ReactNode
 };
 
 // ============================================================================
+// Forgot Password Modal
+// ============================================================================
+const ForgotPasswordModal: React.FC<{
+  initialEmail: string;
+  storeName?: string;
+  storePhoneOrWhatsApp?: string;
+  storeEmail?: string;
+  onClose: () => void;
+}> = ({ initialEmail, storeName, storePhoneOrWhatsApp, storeEmail, onClose }) => {
+  const [email, setEmail] = useState(initialEmail);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    setError('');
+    setIsSubmitting(true);
+    try {
+      await api.post('/auth?action=forgot-password', { email: cleanEmail });
+      setSent(true);
+    } catch (err: any) {
+      setError(err?.message || 'We could not start the reset right now. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="forgot-password-title">
+      <div className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border-color)] bg-white p-6 shadow-2xl dark:bg-[#1C1719]">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-[#C86D51]">
+            {sent ? <Mail className="h-5 w-5" /> : <Key className="h-5 w-5" />}
+            <h2 id="forgot-password-title" className="text-base font-extrabold text-[var(--text-primary)]">
+              {sent ? 'Check your email' : 'Reset your password'}
+            </h2>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close password reset" className="text-stone-400 hover:text-stone-600">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {sent ? (
+          <>
+            <p className="text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+              If an account exists for <strong className="text-[var(--text-primary)]">{email.trim().toLowerCase()}</strong>, we have sent a link to reset your password.
+            </p>
+            <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+              The link expires in <strong>60 minutes</strong> and can only be used once. Check your spam or promotions folder if you do not see it within a few minutes.
+            </p>
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => { setSent(false); setError(''); }}
+                className="text-xs font-semibold text-[#C86D51] hover:underline"
+              >
+                Use a different email
+              </button>
+              <Button variant="primary" size="sm" onClick={onClose} className="rounded-xl text-xs">
+                Done
+              </Button>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <p className="text-xs leading-relaxed text-stone-600 dark:text-stone-300">
+              Enter the email address linked to your {storeName || 'store'} account and we will send you a secure reset link.
+            </p>
+            <div>
+              <label htmlFor="forgot-password-email" className="mb-1.5 block text-xs font-bold text-[var(--text-primary)]">Email address</label>
+              <div className="relative">
+                <input
+                  id="forgot-password-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-soft)] p-3.5 pl-10 text-sm text-[var(--text-primary)] outline-none transition focus:border-[#C86D51]"
+                  placeholder="customer@example.com"
+                />
+                <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              </div>
+            </div>
+            {error && (
+              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+                {error}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" size="sm" onClick={onClose} className="rounded-xl text-xs">
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" size="sm" disabled={isSubmitting} className="rounded-xl text-xs">
+                {isSubmitting ? 'Sending link...' : 'Send reset link'}
+              </Button>
+            </div>
+            {(storePhoneOrWhatsApp || storeEmail) && (
+              <p className="border-t border-[var(--border-color)] pt-3 text-[11px] leading-relaxed text-stone-500 dark:text-stone-400">
+                Need help instead? {storePhoneOrWhatsApp ? `Call/WhatsApp ${storePhoneOrWhatsApp}` : `Email ${storeEmail}`}.
+              </p>
+            )}
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
 // Sign In Page (Live Database Auth)
 // ============================================================================
 export const SignInPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useAuth();
   const { showAlert } = useAlert();
   const { storeSettings } = useStore();
@@ -183,7 +300,9 @@ export const SignInPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [showForgotModal, setShowForgotModal] = useState(false);
+  const [showForgotModal, setShowForgotModal] = useState(
+    () => new URLSearchParams(location.search).get('forgot') === '1',
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,6 +318,13 @@ export const SignInPage: React.FC = () => {
   };
 
   const storePhoneOrWhatsApp = storeSettings.whatsappNumber || storeSettings.storePhone;
+
+  const closeForgotModal = () => {
+    setShowForgotModal(false);
+    if (new URLSearchParams(location.search).get('forgot') === '1') {
+      navigate('/signin', { replace: true });
+    }
+  };
 
   return (
     <AuthShell mode="signin">
@@ -274,60 +400,223 @@ export const SignInPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Forgot Password Modal */}
       {showForgotModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#1C1719] p-6 shadow-2xl border border-[var(--border-color)] space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[#C86D51]">
-                <HelpCircle className="h-5 w-5" />
-                <h3 className="text-base font-extrabold text-[var(--text-primary)]">Account Assistance</h3>
-              </div>
-              <button onClick={() => setShowForgotModal(false)} className="text-stone-400 hover:text-stone-600">
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
-              If you need your password reset or access restored, our customer service team is available to assist you directly.
-            </p>
-            <div className="rounded-xl border border-[var(--border-color)] bg-stone-50 dark:bg-[#2A2024] p-4 text-xs space-y-2">
-              <p className="font-bold text-[var(--text-primary)]">Store Contact:</p>
-              {storePhoneOrWhatsApp && (
-                <p className="flex items-center gap-2 text-stone-600 dark:text-stone-300">
-                  <Phone className="h-3.5 w-3.5 text-[#C86D51]" />
-                  <span>Call/WhatsApp: {storePhoneOrWhatsApp}</span>
-                </p>
-              )}
-              {storeSettings.storeEmail && (
-                <p className="flex items-center gap-2 text-stone-600 dark:text-stone-300">
-                  <Mail className="h-3.5 w-3.5 text-[#C86D51]" />
-                  <span>Email: {storeSettings.storeEmail}</span>
-                </p>
-              )}
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setShowForgotModal(false)}
-                className="rounded-xl text-xs"
-              >
-                Close
-              </Button>
-              {storePhoneOrWhatsApp && (
-                <a
-                  href={`https://wa.me/${String(storePhoneOrWhatsApp).replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${String(storeSettings?.storeName || 'Store')}, I need assistance accessing my account.`)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-4 py-2 text-xs font-bold text-white hover:bg-[#1EBE5D] transition"
-                >
-                  Chat on WhatsApp
-                </a>
-              )}
-            </div>
+        <ForgotPasswordModal
+          initialEmail={email}
+          storeName={storeSettings.storeName}
+          storePhoneOrWhatsApp={storePhoneOrWhatsApp}
+          storeEmail={storeSettings.storeEmail}
+          onClose={closeForgotModal}
+        />
+      )}
+    </AuthShell>
+  );
+};
+
+// ============================================================================
+// Reset Password Page (emailed single-use link)
+// ============================================================================
+export const ResetPasswordPage: React.FC = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { storeSettings } = useStore();
+  const token = useMemo(
+    () => new URLSearchParams(location.search).get('token')?.trim() || '',
+    [location.search],
+  );
+
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState(false);
+  const hasToken = token.length >= 20;
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError('');
+    if (!hasToken) {
+      setError('This password reset link is invalid. Please request a new one.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (password.length > 128) {
+      setError('Password must be 128 characters or fewer.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match. Please verify.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      await api.post('/auth?action=reset-password', { token, password });
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user_id');
+      localStorage.removeItem('cr_user_profile');
+      setSuccess(true);
+    } catch (err: any) {
+      setError(err?.message || 'We could not reset your password. Please request a new link.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (success) {
+    return (
+      <AuthShell mode="signin">
+        <div className="signin-content space-y-6">
+          <div className="signin-intro space-y-2">
+            <p className="signin-eyebrow">Customer account</p>
+            <h1 className="signin-title">Password updated</h1>
+            <p className="signin-description">Your password has been changed successfully. You can now sign in with your new password.</p>
+          </div>
+          <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs leading-relaxed text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>For your security, the reset link has been used and can no longer be reused.</span>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => navigate('/signin', { replace: true })}
+            className="signin-submit w-full rounded-xl py-3.5 text-sm font-bold"
+          >
+            Sign in
+          </Button>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  if (!hasToken) {
+    return (
+      <AuthShell mode="signin">
+        <div className="signin-content space-y-6">
+          <div className="signin-intro space-y-2">
+            <p className="signin-eyebrow">Customer account</p>
+            <h1 className="signin-title">Invalid reset link</h1>
+            <p className="signin-description">This link is missing a reset token or is incomplete. Request a fresh email to continue.</p>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => navigate('/signin?forgot=1')}
+            className="signin-submit w-full rounded-xl py-3.5 text-sm font-bold"
+          >
+            Request a new link
+          </Button>
+          <div className="signin-signup border-t pt-5 text-center text-sm">
+            <Link to="/signin" className="font-bold text-[#C86D51] hover:underline">Back to sign in</Link>
           </div>
         </div>
-      )}
+      </AuthShell>
+    );
+  }
+
+  return (
+    <AuthShell mode="signin">
+      <div className="signin-content space-y-7">
+        <div className="signin-intro space-y-2">
+          <p className="signin-eyebrow">Customer account</p>
+          <h1 className="signin-title">Choose a new password</h1>
+          <p className="signin-description">Enter a new password for your {storeSettings.storeName} account. Use at least 8 characters.</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="signin-form space-y-4">
+          <div>
+            <label htmlFor="reset-password" className="signin-label mb-1.5 block text-xs font-bold">New password</label>
+            <div className="signin-field relative">
+              <input
+                id="reset-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="signin-input w-full rounded-xl border p-3.5 pl-10 pr-10 text-sm outline-none transition"
+                placeholder="At least 8 characters"
+              />
+              <Key className="signin-field-icon absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword(!showPassword)}
+                className="signin-password-toggle absolute right-3.5 top-1/2 -translate-y-1/2"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="reset-confirm-password" className="signin-label mb-1.5 block text-xs font-bold">Confirm new password</label>
+            <div className="signin-field relative">
+              <input
+                id="reset-confirm-password"
+                type={showConfirmPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                className="signin-input w-full rounded-xl border p-3.5 pl-10 pr-10 text-sm outline-none transition"
+                placeholder="Re-enter your password"
+              />
+              <Key className="signin-field-icon absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" />
+              <button
+                type="button"
+                aria-label={showConfirmPassword ? 'Hide password confirmation' : 'Show password confirmation'}
+                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                className="signin-password-toggle absolute right-3.5 top-1/2 -translate-y-1/2"
+              >
+                {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            {confirmPassword && password !== confirmPassword && (
+              <p className="mt-1 text-[11px] font-semibold text-red-500">Passwords do not match</p>
+            )}
+          </div>
+
+          {error && (
+            <div role="alert" className="space-y-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs font-medium leading-relaxed text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+              <p>{error}</p>
+              {/invalid or has expired/i.test(error) && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/signin?forgot=1')}
+                  className="font-bold underline"
+                >
+                  Request a new reset link
+                </button>
+              )}
+            </div>
+          )}
+
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={isSubmitting}
+            className="signin-submit w-full rounded-xl py-3.5 text-sm font-bold"
+          >
+            {isSubmitting ? 'Updating password...' : 'Update password'}
+          </Button>
+        </form>
+
+        <div className="signin-signup border-t pt-5 text-center text-sm">
+          Remembered your password?{' '}
+          <Link to="/signin" className="font-bold text-[#C86D51] hover:underline">
+            Sign in
+          </Link>
+        </div>
+      </div>
     </AuthShell>
   );
 };

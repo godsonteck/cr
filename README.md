@@ -105,14 +105,14 @@ Emails are sent through [Resend](https://resend.com) using its REST API (no extr
 | `EMAIL_REPLY_TO` | Optional | Reply-to address for customer emails when it differs from `EMAIL_FROM`. |
 | `EMAIL_UNSUBSCRIBE_SECRET` | Optional | Signs unsubscribe links. Defaults to `JWT_SECRET`. |
 | `EMAIL_MONTHLY_SEND_LIMIT` | Optional | Monthly guard for campaigns, default `2500`. All emails successfully sent in the calendar month (UTC) count, including transactional emails and store copies. Keep this below your Resend plan's monthly quota. |
-| `PUBLIC_SITE_URL` or `APP_URL` | Recommended | Store URL used for tracking buttons, product links and unsubscribe links. |
+| `PUBLIC_SITE_URL` or `APP_URL` | Recommended | Store URL used for tracking buttons, product links, password reset links and unsubscribe links. |
 
 ### Resend setup
 
 1. Create a Resend account and add your sending domain under **Domains**, then add the DNS records Resend shows until the domain is verified.
 2. Create an API key with sending access and set `RESEND_API_KEY`.
 3. Set `EMAIL_FROM` to an address on the verified domain.
-4. Run `npm run db:push` to create the `email_campaigns`, `email_logs` and `email_suppressions` tables, then redeploy.
+4. Run `npm run db:push` to create the email center and `password_reset_tokens` tables, then redeploy.
 
 > **Testing note:** Resend's shared test sender `onboarding@resend.dev` only delivers to the Resend account owner's address. Order emails and campaigns to real customers require a verified domain. Without `RESEND_API_KEY`/`EMAIL_FROM`, email sending is skipped cleanly and orders still work.
 
@@ -121,6 +121,7 @@ Emails are sent through [Resend](https://resend.com) using its REST API (no extr
 - **Order received** — sent to the customer (with items, totals, delivery details and a tracking button) and a new-order alert to `STORE_NOTIFICATION_EMAIL` when an order is placed or a Paystack payment is confirmed.
 - **Order status updates** — sent whenever an admin changes an order's status, including delivery ETA, rider name/phone/arrival time and a tracking link.
 - **Welcome email** — sent once when a customer creates an account with email/password or signs in with Google for the first time.
+- **Password reset** — clicking **Forgot password?** on the sign-in page emails a branded, single-use reset link that expires after 60 minutes. Only a SHA-256 hash of the token is stored. Used and expired links are rejected, older links for the same account are invalidated, and the request always returns a generic response so email addresses cannot be enumerated.
 
 All transactional emails use the branded store layout. Order emails are always sent, even to customers who unsubscribed from promotional updates.
 

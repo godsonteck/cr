@@ -247,6 +247,25 @@ async function runMigration() {
   }
   console.log('✅ Email center schema verified');
 
+  // Self-service password reset: only SHA-256 token hashes are stored.
+  for (const passwordResetSql of [
+    `CREATE TABLE IF NOT EXISTS "password_reset_tokens" (
+      "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "token_hash" varchar(64) NOT NULL,
+      "expires_at" timestamp NOT NULL,
+      "used_at" timestamp,
+      "created_at" timestamp DEFAULT now() NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "password_reset_tokens_token_hash_idx" ON "password_reset_tokens" ("token_hash")`,
+    `CREATE INDEX IF NOT EXISTS "password_reset_tokens_user_id_idx" ON "password_reset_tokens" ("user_id")`,
+    `CREATE INDEX IF NOT EXISTS "password_reset_tokens_expires_at_idx" ON "password_reset_tokens" ("expires_at")`,
+  ]) {
+    try { await db.execute(passwordResetSql); }
+    catch (e: any) { console.error('Password reset schema error:', e.message); }
+  }
+  console.log('✅ Password reset schema verified');
+
   // Ensure Row Level Security is enabled on every public table and revoke
   // direct Data API privileges from anon and authenticated roles.
   await db.execute(`

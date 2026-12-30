@@ -11,6 +11,7 @@ export type EmailKind =
   | 'campaign'
   | 'campaign_copy'
   | 'customer_message'
+  | 'password_reset'
   | 'test';
 
 export type EmailLogEntryInput = {

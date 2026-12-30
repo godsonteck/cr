@@ -298,6 +298,36 @@ export function campaignEmail(params: {
   };
 }
 
+export function passwordResetEmail(params: {
+  name?: string | null;
+  resetUrl: string;
+  expiresInMinutes?: number;
+}): { subject: string; html: string } {
+  const name = firstName(params.name);
+  const rawMinutes = Number(params.expiresInMinutes);
+  const minutes = Number.isFinite(rawMinutes) && rawMinutes > 0 ? Math.floor(rawMinutes) : 60;
+  const resetUrl = String(params.resetUrl || '').trim();
+  const bodyHtml = [
+    `<p style="margin:0 0 16px;">Hi ${escapeHtml(name || 'there')},</p>`,
+    `<p style="margin:0 0 16px;">We received a request to reset the password for your ${escapeHtml(DEFAULT_STORE_NAME)} customer account.</p>`,
+    `<p style="margin:0 0 16px;">Click the button below to choose a new password. This link can only be used once and expires in ${minutes} minutes.</p>`,
+    `<p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#7d6f72;">If the button does not work, copy and paste this link into your browser:<br /><span style="word-break:break-all;color:#8a5738;">${escapeHtml(resetUrl)}</span></p>`,
+    `<p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#7d6f72;">If you did not request a password reset, you can safely ignore this email. Your password will not change unless you use the link above.</p>`,
+  ].join('');
+  return {
+    subject: `Reset your ${DEFAULT_STORE_NAME} password`,
+    html: renderEmailLayout({
+      storeName: DEFAULT_STORE_NAME,
+      preheader: `Reset your password — this link expires in ${minutes} minutes.`,
+      heading: 'Reset your password',
+      bodyHtml,
+      ctaLabel: 'Reset password',
+      ctaUrl: resetUrl,
+      footerNote: 'For your security, this link expires and can only be used once.',
+    }),
+  };
+}
+
 export function customerMessageEmail(params: {
   name?: string | null;
   subject: string;

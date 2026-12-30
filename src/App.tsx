@@ -23,6 +23,7 @@ const AccountPage = lazy(() => import('./components/account/AccountAndAuth').the
 const SettingsPage = lazy(() => import('./components/account/AccountAndAuth').then(module => ({ default: module.SettingsPage })));
 const SignInPage = lazy(() => import('./components/account/AccountAndAuth').then(module => ({ default: module.SignInPage })));
 const SignUpPage = lazy(() => import('./components/account/AccountAndAuth').then(module => ({ default: module.SignUpPage })));
+const ResetPasswordPage = lazy(() => import('./components/account/AccountAndAuth').then(module => ({ default: module.ResetPasswordPage })));
 const AboutPage = lazy(() => import('./components/common/AboutPage').then(module => ({ default: module.AboutPage })));
 const ContactPage = lazy(() => import('./components/common/SupportPages').then(module => ({ default: module.ContactPage })));
 const SupportPage = lazy(() => import('./components/common/SupportPages').then(module => ({ default: module.SupportPage })));
@@ -151,16 +152,17 @@ function AppLayout() {
     );
   }
 
-  if (location.pathname === '/signin' && !siteIsPaused && pageVisibility.account) {
+  if ((location.pathname === '/signin' || location.pathname === '/reset-password') && !siteIsPaused && pageVisibility.account) {
+    const isResetPassword = location.pathname === '/reset-password';
     return (
       <>
         <Helmet>
           <html lang="en" />
-          <title>{storeSettings.storeName} | Sign in</title>
+          <title>{storeSettings.storeName} | {isResetPassword ? 'Reset password' : 'Sign in'}</title>
         </Helmet>
         <ErrorBoundary>
           <Suspense fallback={<PageSkeleton />}>
-            <SignInPage />
+            {isResetPassword ? <ResetPasswordPage /> : <SignInPage />}
           </Suspense>
         </ErrorBoundary>
       </>
@@ -212,6 +214,7 @@ function AppLayout() {
                 <Route path="/settings" element={pageVisibility.account ? <SettingsPage /> : renderUnavailable('Settings are currently offline')} />
                 <Route path="/signin" element={pageVisibility.account ? <SignInPage /> : renderUnavailable('Sign in is currently offline')} />
                 <Route path="/signup" element={pageVisibility.account ? <SignUpPage /> : renderUnavailable('Sign up is currently offline')} />
+                <Route path="/reset-password" element={pageVisibility.account ? <ResetPasswordPage /> : renderUnavailable('Password reset is currently offline')} />
 
                 <Route path="/about" element={pageVisibility.about ? <AboutPage /> : renderUnavailable('About page is currently offline')} />
                 <Route path="/support" element={pageVisibility.support ? <SupportPage /> : renderUnavailable('Support page is currently offline')} />

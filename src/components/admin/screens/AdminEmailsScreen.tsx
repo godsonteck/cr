@@ -69,6 +69,7 @@ const KIND_LABELS: Record<string, string> = {
   campaign: 'Campaign',
   campaign_copy: 'Campaign copy',
   customer_message: 'Direct email',
+  password_reset: 'Password reset',
   test: 'Test email',
 };
 

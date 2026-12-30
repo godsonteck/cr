@@ -97,7 +97,7 @@
       "destination": "/index.html"
     },
     {
-      "source": "/(beauty|groceries|shop|search|routine-builder|cart|checkout|account|settings|signin|signup|about|support|faq|contact|feedback|terms|privacy|delivery-returns|offers)",
+      "source": "/(beauty|groceries|shop|search|routine-builder|cart|checkout|account|settings|signin|signup|reset-password|about|support|faq|contact|feedback|terms|privacy|delivery-returns|offers)",
       "destination": "/index.html"
     }
   ],

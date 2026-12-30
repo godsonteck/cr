@@ -1,17 +1,36 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { eq } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { db } from '../src/database.js';
-import { adminSessions, users, orders } from '../src/db/schema.js';
+import { adminSessions, passwordResetTokens, users, orders } from '../src/db/schema.js';
 import { requireAuth, signToken } from './_auth.js';
 import { getPaystackSecretKey } from './_paystack.js';
 import { checkRateLimit, getClientIp } from './_ratelimit.js';
 import { scheduleWelcomeEmail } from './_customer-emails.js';
+import { getEmailConfig, sendEmail } from './_email.js';
+import { logEmail } from './_email-log.js';
+import { passwordResetEmail } from './_email-templates.js';
+import {
+  buildPasswordResetUrl,
+  generatePasswordResetToken,
+  hashPasswordResetToken,
+  PASSWORD_RESET_TTL_MINUTES,
+  PASSWORD_RESET_TTL_MS,
+} from './_password-reset.js';
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8),
+});
+
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().email().max(254),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().trim().min(20).max(256),
+  password: z.string().min(8, 'Password must be at least 8 characters long').max(128),
 });
 
 const adminLoginSchema = z.object({
@@ -112,6 +131,115 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             return res.status(429).json({ error: 'Too many login attempts for this account. Please wait 15 minutes and try again.' });
           }
         }
+      }
+
+      if (action === 'forgot-password') {
+        const genericMessage = 'If an account matches that email, we have sent password reset instructions.';
+        const parsed = forgotPasswordSchema.safeParse(body);
+        if (!parsed.success) {
+          return res.status(400).json({ error: 'Please enter a valid email address.' });
+        }
+        const email = parsed.data.email.toLowerCase();
+
+        // Do not let repeated requests spam a mailbox. Always answer generically
+        // so this endpoint cannot be used to discover registered addresses.
+        const emailLimit = checkRateLimit(`auth-forgot-email:${email}`, 3, 15 * 60 * 1000);
+        if (!emailLimit.allowed) {
+          return res.status(200).json({ ok: true, message: genericMessage });
+        }
+
+        try {
+          const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+          if (!user || !user.isActive) {
+            return res.status(200).json({ ok: true, message: genericMessage });
+          }
+
+          const config = getEmailConfig();
+          if (!config.configured || !config.siteUrl) {
+            console.warn('Password reset email skipped: email service or public site URL is not configured.');
+            return res.status(200).json({ ok: true, message: genericMessage });
+          }
+
+          const token = generatePasswordResetToken();
+          const tokenHash = hashPasswordResetToken(token);
+          const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
+
+          // Only the newest reset link for an account remains valid.
+          await db.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, user.id));
+          await db.insert(passwordResetTokens).values({
+            userId: user.id,
+            tokenHash,
+            expiresAt,
+          });
+
+          const resetUrl = buildPasswordResetUrl(token, config.siteUrl);
+          const { subject, html } = passwordResetEmail({
+            name: user.fullName,
+            resetUrl,
+            expiresInMinutes: PASSWORD_RESET_TTL_MINUTES,
+          });
+          const result = await sendEmail({ to: user.email, subject, html });
+          await logEmail({
+            recipient: user.email,
+            recipientName: user.fullName,
+            subject,
+            kind: 'password_reset',
+            result,
+            userId: user.id,
+          });
+        } catch (error) {
+          console.error('Forgot password error:', error instanceof Error ? error.message : error);
+        }
+
+        return res.status(200).json({ ok: true, message: genericMessage });
+      }
+
+      if (action === 'reset-password') {
+        const parsed = resetPasswordSchema.safeParse(body);
+        if (!parsed.success) {
+          return res.status(400).json({
+            error: parsed.error.issues[0]?.message || 'Invalid password reset details.',
+          });
+        }
+
+        const tokenHash = hashPasswordResetToken(parsed.data.token);
+        const now = new Date();
+        const newPasswordHash = await bcrypt.hash(parsed.data.password, 12);
+        const resetUser = await db.transaction(async (tx) => {
+          const [claimed] = await tx
+            .update(passwordResetTokens)
+            .set({ usedAt: now })
+            .where(and(
+              eq(passwordResetTokens.tokenHash, tokenHash),
+              isNull(passwordResetTokens.usedAt),
+              gt(passwordResetTokens.expiresAt, now),
+            ))
+            .returning();
+
+          if (!claimed) return null;
+
+          const [user] = await tx.select().from(users).where(eq(users.id, claimed.userId)).limit(1);
+          if (!user || !user.isActive) return null;
+
+          await tx.update(users)
+            .set({ passwordHash: newPasswordHash, updatedAt: now })
+            .where(eq(users.id, user.id));
+
+          // Invalidate every reset token for this account after a successful reset.
+          await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, user.id));
+          return user;
+        });
+
+        if (!resetUser) {
+          return res.status(400).json({
+            error: 'This password reset link is invalid or has expired. Please request a new one.',
+          });
+        }
+
+        return res.status(200).json({
+          ok: true,
+          message: 'Your password has been updated. You can now sign in with your new password.',
+        });
       }
 
       if (action === 'admin') {
