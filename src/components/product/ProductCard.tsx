@@ -16,7 +16,9 @@ interface ProductCardProps {
   imageSizes?: string;
 }
 
-const DEFAULT_IMAGE_SIZES = '(max-width: 640px) calc(50vw - 1.25rem), (max-width: 1024px) 30vw, 300px';
+// Card image width = card width minus its 1px border and p-2.5 (20px) padding.
+// Matching this tightly avoids serving 480w/640w files for ~160-270px thumbnails.
+const DEFAULT_IMAGE_SIZES = '(max-width: 639px) calc(50vw - 2.75rem), (max-width: 1023px) calc(33.33vw - 2.875rem), (max-width: 1280px) calc(25vw - 3.0625rem), 17rem';
 
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,

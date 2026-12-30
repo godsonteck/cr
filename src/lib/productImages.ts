@@ -16,7 +16,7 @@ export const isRenderableProductImage = (value: unknown): value is string =>
 export const productImageUrls = (images: unknown[]): string[] =>
   Array.from(new Set(images.filter(isRenderableProductImage)));
 
-const PRODUCT_IMAGE_WIDTHS = [320, 480, 640, 800];
+const PRODUCT_IMAGE_WIDTHS = [240, 320, 400, 480, 560, 640, 800];
 
 const buildSupabaseRenderUrl = (
   value: string,
@@ -53,7 +53,7 @@ interface ResponsiveImageOptions {
 
 export const getResponsiveImage = (
   value: string,
-  { widths, sizes, quality = 70, fallbackWidth = 640 }: ResponsiveImageOptions,
+  { widths, sizes, quality = 64, fallbackWidth = 640 }: ResponsiveImageOptions,
 ): { src: string; srcSet?: string; sizes?: string } => {
   const fallback = buildSupabaseRenderUrl(value, fallbackWidth, quality);
   if (!fallback) return { src: value };
@@ -74,7 +74,7 @@ export const getResponsiveProductImage = (
   getResponsiveImage(value, {
     widths: PRODUCT_IMAGE_WIDTHS,
     sizes,
-    quality: 70,
+    quality: 64,
     fallbackWidth: 640,
   });
 

@@ -154,7 +154,7 @@ export const HomePage: React.FC = () => {
                     <ProductCard
                       key={product.id}
                       product={product}
-                      imageSizes="(max-width: 640px) 72vw, (max-width: 1024px) 15rem, 16rem"
+                      imageSizes="(max-width: 378px) calc(72vw - 1.375rem), (max-width: 639px) 15.625rem, (max-width: 1023px) 13.625rem, 14.625rem"
                       className="w-[min(72vw,17rem)] shrink-0 snap-start sm:w-[15rem] lg:w-[16rem]"
                     />
                   ))}

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../../context/StoreContext';
-import logoImg from '../../assets/logo-optimized.jpeg';
+import logoImg from '../../assets/logo-64.webp?no-inline';
 import { getWhatsAppUrl } from '../../lib/whatsapp';
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className }) => (
