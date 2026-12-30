@@ -3,7 +3,7 @@ import { db } from '../src/database.js';
 import { carts } from '../src/db/schema.js';
 import { eq, and } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAuth } from './_auth.js';
+import { getOptionalAuth } from './_auth.js';
 import handleWishlist from './_wishlist.js';
 
 const cartUpdateSchema = z.object({
@@ -41,9 +41,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const rawSessionId = headers['x-session-id'];
   const sessionId = typeof rawSessionId === 'string' ? rawSessionId.trim() : undefined;
 
-  if (headers.authorization) {
-    const auth = await requireAuth(req, res);
-    if (!auth) return;
+  const auth = await getOptionalAuth(req);
+  if (auth) {
     userId = auth.role === 'customer' ? auth.sub : undefined;
   }
 

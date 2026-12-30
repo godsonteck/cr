@@ -4,7 +4,7 @@ import { users, orders } from '../src/db/schema.js';
 import { eq, desc, sql, ilike, or } from 'drizzle-orm';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
-import { requireAdmin, requireAuth, signToken } from './_auth.js';
+import { requireAdmin, requireAuth, setSessionCookie, signToken } from './_auth.js';
 import {
   enforceRateLimits,
   getClientIp,
@@ -421,8 +421,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       scheduleWelcomeEmail({ email: newUser.email, name: newUser.fullName, userId: newUser.id });
 
+      setSessionCookie(res, 'customer', token);
       return res.status(201).json({
-        token,
         user: {
           ...stripPassword(newUser),
           orders: [],

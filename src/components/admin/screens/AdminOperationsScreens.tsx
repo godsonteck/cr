@@ -45,9 +45,7 @@ const buttonClass = 'clay-btn-primary';
 const mutedButton = 'clay-btn-secondary';
 
 const uploadSettingImage = async (file: File): Promise<string> => {
-  const adminToken = localStorage.getItem('admin_auth_token');
-  if (!adminToken) throw new Error('Administrator session required');
-  return uploadImageToR2(file, adminToken);
+  return uploadImageToR2(file);
 };
 
 // ─── Shared layout components ─────────────────────────────────────────────────
@@ -329,13 +327,8 @@ export function AdminCustomersScreen() {
 
   const fetchCustomers = useCallback(async () => {
     setLoading(true);
-    const adminToken = localStorage.getItem('admin_auth_token');
-    if (!adminToken) {
-      setLoading(false);
-      return;
-    }
     try {
-      const data = await api.get<LiveCustomer[]>('/users?admin=true', adminToken);
+      const data = await api.get<LiveCustomer[]>('/users?admin=true');
       if (Array.isArray(data)) {
         setCustomers(data);
       }
@@ -394,11 +387,9 @@ export function AdminCustomersScreen() {
     }
 
     const loadCustomerOrders = async () => {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      if (!adminToken) return;
       setLoadingCustomerOrders(true);
       try {
-        const data = await api.get<{ orders: Order[] }>(`/orders?userId=${encodeURIComponent(selectedCustomer.id)}`, adminToken);
+        const data = await api.get<{ orders: Order[] }>(`/orders?userId=${encodeURIComponent(selectedCustomer.id)}`);
         setSelectedCustomerOrders(Array.isArray(data.orders) ? data.orders : []);
       } catch (err: any) {
         setSelectedCustomerOrders([]);
@@ -434,14 +425,12 @@ export function AdminCustomersScreen() {
   const repeatCount = customers.filter(c => c.ordersCount > 1).length;
 
   const toggleStatus = async (customer: LiveCustomer) => {
-    const adminToken = localStorage.getItem('admin_auth_token');
-    if (!adminToken) { showAlert('Admin session expired. Please sign in again.', 'error'); return; }
     setTogglingId(customer.id);
     const nextActive = !customer.isActive;
     // Optimistic update
     setCustomers(prev => prev.map(c => c.id === customer.id ? { ...c, isActive: nextActive } : c));
     try {
-      await api.patch(`/users/${customer.id}`, { isActive: nextActive }, adminToken);
+      await api.patch(`/users/${customer.id}`, { isActive: nextActive });
       showAlert(`${customer.fullName} is now ${nextActive ? 'active' : 'blocked'}.`, 'success');
     } catch (err: any) {
       // Revert on failure
@@ -453,11 +442,9 @@ export function AdminCustomersScreen() {
   };
 
   const handleSaveNotes = async (customerId: string, notes: string) => {
-    const adminToken = localStorage.getItem('admin_auth_token');
-    if (!adminToken) { showAlert('Admin session expired. Please sign in again.', 'error'); return; }
     setSavingNotes(customerId);
     try {
-      await api.patch(`/users/${customerId}`, { adminNotes: notes }, adminToken);
+      await api.patch(`/users/${customerId}`, { adminNotes: notes });
       setCustomers(prev => prev.map(c => c.id === customerId ? { ...c, adminNotes: notes } : c));
       if (selectedCustomer?.id === customerId) setSelectedCustomer(prev => prev ? { ...prev, adminNotes: notes } : null);
       showAlert('Notes saved to database.', 'success');
@@ -964,14 +951,13 @@ function LegacyAdminCustomersScreen() {
 
     // 2. Try fetching registered users from API (skip silently if session is missing/expired)
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      if (!adminToken) {
-        // Token missing or expired — guest customer data from orders is still shown
+      if (!localStorage.getItem('admin_session')) {
+        // No admin session marker — guest customer data from orders is still shown
         setCustomers(Array.from(customerMap.values()).sort((a, b) => b.totalSpent - a.totalSpent));
         setLoading(false);
         return;
       }
-      const apiUsers = await api.get<any[]>('/users?admin=true', adminToken);
+      const apiUsers = await api.get<any[]>('/users?admin=true');
       if (Array.isArray(apiUsers)) {
         apiUsers.forEach(u => {
           const key = u.email?.trim().toLowerCase() || u.phone?.trim() || u.id;
@@ -1076,8 +1062,7 @@ function LegacyAdminCustomersScreen() {
 
   const handleToggleWholesale = async (customerId: string, isWholesale: boolean) => {
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      await api.patch(`/users/${customerId}`, { isWholesale }, adminToken || undefined);
+      await api.patch(`/users/${customerId}`, { isWholesale });
       setCustomers(prev =>
         prev.map(c => (c.id === customerId ? { ...c, isWholesale } : c))
       );

@@ -3,7 +3,7 @@ import { db } from '../src/database.js';
 import { reviews, products, orders, reviewHelpfulVotes } from '../src/db/schema.js';
 import { eq, desc, and, sql, avg, count } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAdmin, requireAuth } from './_auth.js';
+import { getOptionalAdmin, requireAdmin, requireAuth } from './_auth.js';
 import { enforceRateLimits, getClientIp, standardLimitSpecs } from './_ratelimit.js';
 
 const safeReviewImageSchema = z.string().trim().max(2_800_000).refine(
@@ -55,13 +55,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       if (id && typeof id === 'string') {
-        const isAdminReq = Boolean(req.headers.authorization);
-        let isModerator = false;
-        if (isAdminReq) {
-          const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
-          if (!auth) return;
-          isModerator = true;
-        }
+        const moderatorAuth = await getOptionalAdmin(req, ['Super Admin', 'Store Manager']);
+        const isModerator = Boolean(moderatorAuth);
         const [review] = await db.select().from(reviews).where(eq(reviews.id, id)).limit(1);
         if (!review || (!isModerator && !review.isApproved)) {
           return res.status(404).json({ error: 'Review not found' });

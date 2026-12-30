@@ -3,7 +3,7 @@ import { db } from '../src/database.js';
 import { flashDeals } from '../src/db/schema.js';
 import { eq, and, desc, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAdmin } from './_auth.js';
+import { getOptionalAdmin, requireAdmin } from './_auth.js';
 
 const asFlashDealList = (value: unknown) => Array.isArray(value) ? value : [];
 
@@ -31,12 +31,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       if (id && typeof id === 'string') {
         try {
-          const isAdminReq = Boolean(req.headers.authorization);
-          let isManager = false;
-          if (isAdminReq) {
-            const auth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
-            if (!auth) return;
-            isManager = true;
+          const managerAuth = await getOptionalAdmin(req, ['Super Admin', 'Store Manager']);
+          const isManager = Boolean(managerAuth);
+          if (isManager) {
             res.setHeader('Cache-Control', 'private, no-store');
           } else {
             res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');

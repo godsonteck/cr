@@ -4,8 +4,10 @@
 
 set -e
 
-PROJECT_ID="cosmeticse"
-ORG_ID="manuelgodson10-2150s-projects"
+if [ -z "${GOOGLE_CLIENT_ID:-}" ]; then
+	echo "GOOGLE_CLIENT_ID must be set in the environment before configuring Vercel."
+	exit 1
+fi
 
 echo "🔧 Setting up Vercel environment variables for CR Cosmetics..."
 
@@ -33,13 +35,13 @@ vercel env add NODE_ENV production <<< "production"
 vercel env add NODE_ENV preview <<< "development"
 vercel env add NODE_ENV development <<< "development"
 
-# Google Auth
-vercel env add GOOGLE_CLIENT_ID production <<< "380650654419-afnk7gdffsvbghr3pk5eu7pb3p9dvmj5.apps.googleusercontent.com"
-vercel env add GOOGLE_CLIENT_ID preview <<< "380650654419-afnk7gdffsvbghr3pk5eu7pb3p9dvmj5.apps.googleusercontent.com"
-vercel env add GOOGLE_CLIENT_ID development <<< "380650654419-afnk7gdffsvbghr3pk5eu7pb3p9dvmj5.apps.googleusercontent.com"
-vercel env add VITE_GOOGLE_CLIENT_ID production <<< "380650654419-afnk7gdffsvbghr3pk5eu7pb3p9dvmj5.apps.googleusercontent.com"
-vercel env add VITE_GOOGLE_CLIENT_ID preview <<< "380650654419-afnk7gdffsvbghr3pk5eu7pb3p9dvmj5.apps.googleusercontent.com"
-vercel env add VITE_GOOGLE_CLIENT_ID development <<< "380650654419-afnk7gdffsvbghr3pk5eu7pb3p9dvmj5.apps.googleusercontent.com"
+# Google Auth (client ID is supplied via the GOOGLE_CLIENT_ID environment variable)
+vercel env add GOOGLE_CLIENT_ID production <<< "$GOOGLE_CLIENT_ID"
+vercel env add GOOGLE_CLIENT_ID preview <<< "$GOOGLE_CLIENT_ID"
+vercel env add GOOGLE_CLIENT_ID development <<< "$GOOGLE_CLIENT_ID"
+vercel env add VITE_GOOGLE_CLIENT_ID production <<< "$GOOGLE_CLIENT_ID"
+vercel env add VITE_GOOGLE_CLIENT_ID preview <<< "$GOOGLE_CLIENT_ID"
+vercel env add VITE_GOOGLE_CLIENT_ID development <<< "$GOOGLE_CLIENT_ID"
 
 # AI (Gemini) - ADD YOUR KEY
 echo "⚠️  Add your GEMINI_API_KEY manually:"

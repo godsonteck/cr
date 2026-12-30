@@ -18,6 +18,14 @@ import { CATEGORIES_CONFIG, BRANDS_LIST } from '../data/products';
 import { isRenderableProductImage, productImageUrls } from '../lib/productImages';
 import { DEFAULT_HERO_IMAGE, isInlineImageData } from '../lib/storefrontImages';
 
+// The admin UI marker is only meaningful inside the admin portal / POS. On the
+// public storefront the same browser must keep using its customer session.
+const isAdminPortalPath = () => {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname;
+  return path.startsWith('/admin') || path.startsWith('/pos');
+};
+
 interface StoreContextType {
   products: Product[];
   loading: boolean;
@@ -329,8 +337,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [adminSession, setAdminSession] = useState<AdminSession>(() => {
     try {
       const saved = localStorage.getItem('admin_session');
-      // A customer token must never resurrect a saved administrator UI state.
-      if (saved && localStorage.getItem('admin_auth_token')) {
+      // The saved marker is only a UI hint; the HttpOnly admin cookie is
+      // validated against the server before this session is trusted.
+      if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && parsed.isLoggedIn) {
           const avatars = JSON.parse(localStorage.getItem('cr_admin_avatars') || '{}');
@@ -472,10 +481,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (params?.department) query.set('department', params.department);
       if (params?.published !== undefined) query.set('published', params.published.toString());
       const shouldIncludeUnpublished = params?.includeUnpublished
-        || (params?.published === undefined && Boolean(localStorage.getItem('admin_auth_token')));
+        || (params?.published === undefined && isAdminPortalPath() && Boolean(localStorage.getItem('admin_session')));
       if (shouldIncludeUnpublished) query.set('includeUnpublished', 'true');
       query.set('limit', '500');
-      const data = await api.get<{ products: Product[] }>(`/products?${query}`, shouldIncludeUnpublished ? undefined : null);
+      const data = await api.get<{ products: Product[] }>(`/products?${query}`, shouldIncludeUnpublished ? 'admin' : null);
       lastProductsFetchRef.current = Date.now();
       if (data && Array.isArray(data.products)) {
         setProducts(data.products.map(normalizeProduct));
@@ -522,7 +531,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const fetchOrders = useCallback(async (params?: { userId?: string; status?: Order['status'] }) => {
-    if (!localStorage.getItem('auth_token') && !localStorage.getItem('admin_auth_token')) {
+    const hasAdminMarker = isAdminPortalPath() && Boolean(localStorage.getItem('admin_session'));
+    if (!hasAdminMarker && !localStorage.getItem('user_id')) {
       return;
     }
     setLoadingOrders(true);
@@ -561,8 +571,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const fetchSettings = useCallback(async () => {
     setLoadingSettings(true);
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      const data = await api.get<StoreSettingsRow[]>('/settings', adminToken ? adminToken : null);
+      const hasAdminSession = isAdminPortalPath() && Boolean(localStorage.getItem('admin_session'));
+      const data = await api.get<StoreSettingsRow[]>('/settings', hasAdminSession ? 'admin' : null);
       if (data && Array.isArray(data) && data.length > 0) {
         const settings = data.reduce((acc, s) => {
           let value = s.value;
@@ -601,7 +611,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Initial load
   useEffect(() => {
-    const hasAdminSession = Boolean(localStorage.getItem('admin_auth_token'));
+    const hasAdminSession = isAdminPortalPath() && Boolean(localStorage.getItem('admin_session'));
     const startupRequests: Array<Promise<unknown>> = [
       fetchProducts({ includeUnpublished: hasAdminSession }),
       fetchCategories(),
@@ -612,21 +622,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void Promise.allSettled(startupRequests);
   }, [fetchProducts, fetchBrands, fetchCategories, fetchSettings, fetchFlashDeals]);
 
-  // localStorage is only a cache. Verify the saved token before restoring an
-  // admin session so an old UI marker or a customer login cannot impersonate
-  // an administrator after a refresh.
+  // localStorage is only a cache. Verify the HttpOnly admin session cookie
+  // before restoring an admin session so a stale/fake UI marker or a customer
+  // login cannot impersonate an administrator after a refresh.
   useEffect(() => {
-    const adminToken = localStorage.getItem('admin_auth_token');
-    if (!adminToken) {
-      localStorage.removeItem('admin_session');
+    const marker = localStorage.getItem('admin_session');
+    if (!marker) {
+      setAdminSession({
+        isLoggedIn: false,
+        adminName: 'Store Administrator',
+        adminRole: 'Super Admin',
+        email: 'admin@crcosmetics.com',
+      });
       return;
     }
 
     let cancelled = false;
-    void api.get<{ role: 'customer' | 'admin'; email: string; adminName?: string; adminRole?: string }>('/auth?action=session', adminToken)
+    void api.get<{ role: 'customer' | 'admin'; email: string; adminName?: string; adminRole?: string }>('/auth?action=session')
       .then(session => {
         // Do not let an older validation request overwrite a newer login.
-        if (cancelled || localStorage.getItem('admin_auth_token') !== adminToken) return;
+        if (cancelled || localStorage.getItem('admin_session') !== marker) return;
         if (session.role !== 'admin') throw new Error('Administrator session required');
         const avatars = JSON.parse(localStorage.getItem('cr_admin_avatars') || '{}');
         const emailKey = (session.email || '').toLowerCase().trim();
@@ -648,9 +663,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       })
       .catch(() => {
         // The user may have successfully signed in while this older request
-        // was in flight. Only clear the exact token that was validated.
-        if (cancelled || localStorage.getItem('admin_auth_token') !== adminToken) return;
-        localStorage.removeItem('admin_auth_token');
+        // was in flight. Only clear the exact session marker that was validated.
+        if (cancelled || localStorage.getItem('admin_session') !== marker) return;
         localStorage.removeItem('admin_session');
         setAdminSession({ isLoggedIn: false, adminName: 'Store Administrator', adminRole: 'Super Admin', email: 'admin@crcosmetics.com' });
       });
@@ -689,9 +703,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const addProduct = async (productData: Omit<Product, 'id'>): Promise<Product> => {
     const newId = 'prod-' + Date.now();
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      if (!adminToken) throw new Error('Administrator session required. Please sign in again.');
-      const apiResult = await api.post<Product>('/products', { ...productData, id: newId }, adminToken);
+      const apiResult = await api.post<Product>('/products', { ...productData, id: newId });
       const normalized = normalizeProduct(apiResult);
       setProducts(prev => [normalized, ...prev.filter(p => p.id !== normalized.id)]);
       if (productData.brand && !brands.includes(productData.brand)) {
@@ -709,9 +721,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const updateProduct = async (id: string, updates: Partial<Product>) => {
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      if (!adminToken) throw new Error('Administrator session required. Please sign in again.');
-      const updated = await api.patch<Product>(`/products?id=${encodeURIComponent(id)}`, updates, adminToken);
+      const updated = await api.patch<Product>(`/products?id=${encodeURIComponent(id)}`, updates);
       const normalized = normalizeProduct(updated);
       setProducts(prev => prev.map(p => p.id === id ? { ...p, ...normalized } : p));
       await fetchProducts({ includeUnpublished: true });
@@ -725,9 +735,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const deleteProduct = async (id: string) => {
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      if (!adminToken) throw new Error('Administrator session required. Please sign in again.');
-      await api.delete(`/products?id=${encodeURIComponent(id)}`, adminToken);
+      await api.delete(`/products?id=${encodeURIComponent(id)}`);
       setProducts(prev => prev.filter(p => p.id !== id));
       await fetchProducts({ includeUnpublished: true });
     } catch (e: any) {
@@ -967,7 +975,6 @@ const addOrder = async (order: Order) => {
         } catch (itemError: any) {
           console.error(`Failed to save ${key}:`, itemError);
           if (itemError?.status === 401 || itemError?.status === 403) {
-            localStorage.removeItem('admin_auth_token');
             localStorage.removeItem('admin_session');
             setAdminSession(prev => ({ ...prev, isLoggedIn: false }));
           }
@@ -997,7 +1004,7 @@ const addOrder = async (order: Order) => {
 
     // 1. Try remote backend authentication
     try {
-      const result = await api.post<{ token: string; admin: { id: string; adminName: string; adminRole: string; email: string } }>('/auth?action=admin', {
+      const result = await api.post<{ admin: { id: string; adminName: string; adminRole: string; email: string } }>('/auth?action=admin', {
         email: cleanEmail,
         pin: cleanPin,
         name,
@@ -1005,7 +1012,6 @@ const addOrder = async (order: Order) => {
       });
 
       if (result && result.admin) {
-        localStorage.setItem('admin_auth_token', result.token);
         const avatars = JSON.parse(localStorage.getItem('cr_admin_avatars') || '{}');
         const emailKey = (result.admin.email || '').toLowerCase().trim();
         const avatar = (result.admin as any).avatar || (emailKey ? avatars[emailKey] : undefined) || (result.admin.id ? avatars[result.admin.id] : undefined);
@@ -1033,7 +1039,6 @@ const addOrder = async (order: Order) => {
     } catch {
       // POS authentication is server-authoritative in every environment.
       // A local fallback would create an unverified administrator session.
-      localStorage.removeItem('admin_auth_token');
       localStorage.removeItem('admin_session');
       setAdminSession(prev => ({ ...prev, isLoggedIn: false }));
       setLoadingAdmin(false);
@@ -1045,7 +1050,6 @@ const addOrder = async (order: Order) => {
   };
 
   const logoutAdmin = async () => {
-    localStorage.removeItem('admin_auth_token');
     localStorage.removeItem('admin_session');
     setAdminSession({
       isLoggedIn: false,
@@ -1053,6 +1057,11 @@ const addOrder = async (order: Order) => {
       adminRole: 'Super Admin',
       email: 'admin@crcosmetics.com',
     });
+    try {
+      await api.delete('/auth?scope=admin');
+    } catch {
+      // The UI is already signed out locally; the cookie will expire.
+    }
   };
 
   const switchAdminRole = async (role: AdminSession['adminRole']) => {

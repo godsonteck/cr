@@ -143,6 +143,7 @@ Open **Admin → Customer Emails** (`/admin?tab=emails`, available to Super Admi
 - `npm run lint` — strict TypeScript validation
 - `npm run test:payments` — payment lifecycle integration tests; requires `PAYMENT_TEST_DATABASE_URL` pointing to a dedicated migrated test database with `test` in its hostname/database name, or `application_name=payment-lifecycle-test`. Paystack requests are mocked and a test key is generated in-process.
 - `npm run test:email` — unit tests for the Resend client, templates, batch sending and unsubscribe tokens (Resend requests are mocked; no real emails are sent).
+- `npm run test:security` — unit tests for the HTML sanitizer and sensitive-setting key rules.
 - `npm run db:generate` — generate Drizzle migrations
 - `npm run db:push` — apply the idempotent, non-destructive schema migration
 - `npm run db:seed` — populate products, settings, promo codes, and admin session
@@ -197,11 +198,20 @@ The project includes a Vercel rewrite for `/sitemap.xml` to the API route `/api/
 
 - JWT secrets must be set in production and should be long random values.
 - Admin and customer routes enforce auth checks on the server side.
+- **HttpOnly cookie sessions:** customer sessions (`cr_session`) and admin sessions (`cr_admin_session`) are stored in `HttpOnly; SameSite=Lax; Path=/` cookies (`Secure` on HTTPS/production), never in `localStorage`. Customer sessions last 7 days and admin sessions 12 hours. The browser client sends an `X-Auth-Scope: admin|customer|none` header so the two cookies never stand in for each other on a shared browser, and legacy `auth_token`/`admin_auth_token` keys are purged on load. `Authorization: Bearer` is still accepted for API clients and tests. Cookie-authenticated state-changing requests must be same-origin (`Sec-Fetch-Site`/`Origin`/`Referer` check), and logout/password reset clear the relevant cookies. Because cookies are same-origin, the Vercel frontend and API must stay on the same host; Electron POS uses the live `/pos` origin.
 - Order creation is performed within a transaction to prevent stock oversells.
-- Sensitive environment values should never be committed to the repository.
+- Sensitive environment values should never be committed to the repository. `setup-vercel-env.sh` takes `GOOGLE_CLIENT_ID` and `DATABASE_URL` from the environment and has no hardcoded project, org, or OAuth client IDs.
+- `npm run dev` binds Vite to `127.0.0.1` by default rather than exposing the dev server on the local network.
 - Sensitive settings are hidden from the public `/api/settings` response, while ordinary keys such as `standardShippingFee` stay public (previously they were misclassified because "shipping" contains the letters "pin").
 - Rich variation descriptions are sanitized on the server and again in the admin editor before being rendered.
 - Admin PINs must be at least 8 characters for new accounts and PIN changes. Legacy shorter PINs can still sign in until changed.
+- `npm audit --omit=dev` reports zero production vulnerabilities. Remaining audit advisories are in dev-only Electron/build tooling and do not ship in the web bundle.
+
+### Accepted residual risks
+
+- **Legacy admin PINs:** existing administrator accounts with shorter PINs are intentionally left untouched so current staff are not locked out; new PINs and PIN changes require 8+ characters.
+- **Public promo codes:** the public `/api/promo-codes` response intentionally lists active, non-expired codes (without usage counts) so shoppers can see available offers. This is a product decision, not a data leak.
+- **Registration 409:** registering an existing email returns `409` to guide the user to sign in. The endpoint is aggressively rate-limited (3 per email/phone per hour, 10 per IP, 100 global). Removing the remaining enumeration signal requires an email-verification flow and is deferred.
 
 ### Rate limiting
 

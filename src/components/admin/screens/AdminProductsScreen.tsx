@@ -152,14 +152,17 @@ export const AdminProductsScreen: React.FC<ProductsScreenProps> = ({
     if (!window.confirm('Move every legacy product photo into Supabase Storage now? This keeps the catalog unchanged but may take a moment.')) return;
     setMigratingImages(true);
     try {
-      const token = localStorage.getItem('admin_auth_token');
-      if (!token) throw new Error('Administrator session required. Please sign in again.');
       let migrated = 0;
       let remaining = 1;
       // The API deliberately uses small batches to stay reliable on serverless.
       // Continue here so the admin only needs one action for the whole catalog.
       for (let batch = 0; batch < 25 && remaining > 0; batch++) {
-        const result = await fetch('/api/products?migrateImages=true', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' });
+        const result = await fetch('/api/products?migrateImages=true', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-Auth-Scope': 'admin' },
+          body: '{}',
+        });
         const data = await result.json();
         if (!result.ok) throw new Error(data.error || 'Image migration failed.');
         migrated += Number(data.migrated || 0);

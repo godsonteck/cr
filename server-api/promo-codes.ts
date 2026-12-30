@@ -3,7 +3,7 @@ import { db } from '../src/database.js';
 import { promoCodes } from '../src/db/schema.js';
 import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAdmin } from './_auth.js';
+import { getOptionalAdmin, requireAdmin } from './_auth.js';
 
 const promoCreateSchema = z.object({
   id: z.string().optional(),
@@ -73,13 +73,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       
       if (code && typeof code === 'string') {
         const cleanCode = code.trim().toUpperCase();
-        const isAdminReq = Boolean(req.headers.authorization);
-        let isManager = false;
-        if (isAdminReq) {
-          const adminAuth = await requireAdmin(req, res, ['Super Admin', 'Store Manager']);
-          if (!adminAuth) return;
-          isManager = true;
-        }
+        const managerAuth = await getOptionalAdmin(req, ['Super Admin', 'Store Manager']);
+        const isManager = Boolean(managerAuth);
 
         const [promo] = await db.select().from(promoCodes).where(eq(promoCodes.code, cleanCode)).limit(1);
         if (!promo) {
@@ -103,20 +98,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       // Admin: full listing with usage counts and all fields
-      if (req.headers.authorization) {
-        const adminAuth = await requireAdmin(req, res);
-        if (!adminAuth) return;
-        if (['Super Admin', 'Store Manager'].includes(adminAuth.adminRole || '')) {
-          res.setHeader('Cache-Control', 'private, no-store');
-          const conditions = [];
-          if (active !== undefined) {
-            conditions.push(eq(promoCodes.isActive, active === 'true'));
-          }
-          const results = conditions.length > 0
-            ? await db.select().from(promoCodes).where(conditions[0]).orderBy(desc(promoCodes.createdAt))
-            : await db.select().from(promoCodes).orderBy(desc(promoCodes.createdAt));
-          return res.status(200).json(results);
+      const listingAdmin = await getOptionalAdmin(req, ['Super Admin', 'Store Manager']);
+      if (listingAdmin) {
+        res.setHeader('Cache-Control', 'private, no-store');
+        const conditions = [];
+        if (active !== undefined) {
+          conditions.push(eq(promoCodes.isActive, active === 'true'));
         }
+        const results = conditions.length > 0
+          ? await db.select().from(promoCodes).where(conditions[0]).orderBy(desc(promoCodes.createdAt))
+          : await db.select().from(promoCodes).orderBy(desc(promoCodes.createdAt));
+        return res.status(200).json(results);
       }
 
       // Public: only active, non-expired codes — no usage counts exposed

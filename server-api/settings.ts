@@ -3,7 +3,7 @@ import { db } from '../src/database.js';
 import { storeSettings } from '../src/db/schema.js';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAdmin } from './_auth.js';
+import { getOptionalAdmin, requireAdmin } from './_auth.js';
 import handleAdminAccounts from './_admin-accounts.js';
 
 // Patterns for sensitive keys that should never be exposed without admin
@@ -52,15 +52,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(200).json({ key: setting.key, value: setting.value });
       }
 
-      // Check if admin request
-      const isAdminRequest = Boolean(req.headers.authorization);
-      if (isAdminRequest) {
+      // Check if admin request (HttpOnly admin cookie, or legacy Bearer)
+      const adminAuth = await getOptionalAdmin(req);
+      if (adminAuth) {
         res.setHeader('Cache-Control', 'private, no-store');
-        const auth = await requireAdmin(req, res);
-        if (!auth) return;
         const results = await db.select().from(storeSettings);
         return res.status(200).json(
-          auth.adminRole === 'Super Admin'
+          adminAuth.adminRole === 'Super Admin'
             ? results
             : results.filter(setting => !isSensitiveSettingKey(setting.key)),
         );

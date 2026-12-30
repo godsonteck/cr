@@ -54,16 +54,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const fetchUser = useCallback(async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem('auth_token');
-      if (token) {
-        const data = await api.get<UserProfile>('/users?me=true', token);
-        if (data && data.email) {
-          setUser(normalizeUser(data));
-        }
+      const data = await api.get<UserProfile>('/users?me=true', 'customer');
+      if (data && data.email) {
+        setUser(normalizeUser(data));
+      } else {
+        setUser(null);
       }
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
-        localStorage.removeItem('auth_token');
         localStorage.removeItem('user_id');
         localStorage.removeItem('cr_user_profile');
         setUser(null);
@@ -91,8 +89,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password: string) => {
     const cleanEmail = email.trim().toLowerCase();
     try {
-      const result = await api.post<{ token: string; user: UserProfile }>('/auth', { email: cleanEmail, password });
-      localStorage.setItem('auth_token', result.token);
+      const result = await api.post<{ user: UserProfile }>('/auth', { email: cleanEmail, password }, 'customer');
       localStorage.setItem('user_id', result.user.id);
       setUser(normalizeUser(result.user));
       // Trigger user fetch to get complete orders list
@@ -103,8 +100,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const loginWithGoogle = async (credential: string) => {
-    const result = await api.post<{ token: string; user: UserProfile }>('/auth?action=google', { credential });
-    localStorage.setItem('auth_token', result.token);
+    const result = await api.post<{ user: UserProfile }>('/auth?action=google', { credential }, 'customer');
     localStorage.setItem('user_id', result.user.id);
     setUser(normalizeUser(result.user));
     void fetchUser();
@@ -113,13 +109,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const register = async (email: string, fullName: string, password: string, phone: string = '') => {
     const cleanEmail = email.trim().toLowerCase();
     try {
-      const result = await api.post<{ token: string; user: UserProfile }>('/users', {
+      const result = await api.post<{ user: UserProfile }>('/users', {
         email: cleanEmail,
         fullName: fullName.trim(),
         phone: phone.trim(),
         password,
-      });
-      localStorage.setItem('auth_token', result.token);
+      }, 'customer');
       localStorage.setItem('user_id', result.user.id);
       setUser(normalizeUser(result.user));
       void fetchUser();
@@ -129,12 +124,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
-    localStorage.removeItem('auth_token');
     localStorage.removeItem('user_id');
     localStorage.removeItem('cr_user_profile');
     setUser(null);
     try {
-      await api.delete('/auth');
+      await api.delete('/auth?scope=customer', 'customer');
     } catch {
       // Ignored
     }
@@ -142,14 +136,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateProfile = async (data: Partial<UserProfile>) => {
     if (!user) return;
-    const token = localStorage.getItem('auth_token');
-    if (!token) throw new Error('Please sign in again before saving your profile');
     const previous = user;
     const optimistic = { ...user, ...data };
     setUser(optimistic);
 
     try {
-      const updated = await api.patch<UserProfile>('/users?me=true', data, token);
+      const updated = await api.patch<UserProfile>('/users?me=true', data, 'customer');
       if (updated && updated.email) {
         setUser(normalizeUser(updated));
       }
@@ -164,14 +156,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await api.post('/users?action=change-password', {
       currentPassword,
       newPassword,
-    });
+    }, 'customer');
     // Refresh user profile state (e.g. hasPassword)
     await fetchUser();
   };
 
   const deleteAccount = async () => {
     if (!user) throw new Error('Not authenticated');
-    await api.delete('/users?me=true');
+    await api.delete('/users?me=true', 'customer');
     await logout();
   };
 

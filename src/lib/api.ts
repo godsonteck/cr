@@ -7,29 +7,60 @@ class ApiError extends Error {
   }
 }
 
+type AuthScope = 'admin' | 'customer' | 'none';
+
+/**
+ * Session JWTs now live in HttpOnly cookies set by the API. Remove any tokens
+ * left behind in localStorage by older builds so XSS payloads cannot read
+ * them.
+ */
+function purgeLegacyStoredTokens() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('auth_token');
+    localStorage.removeItem('admin_auth_token');
+  } catch {
+    // Storage may be unavailable in private windows.
+  }
+}
+
+if (typeof window !== 'undefined') {
+  purgeLegacyStoredTokens();
+}
+
+function isAdminEndpoint(endpoint: string) {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname;
+  return (
+    path.startsWith('/admin')
+    || path.startsWith('/pos')
+    || endpoint.startsWith('/auth?action=session')
+    || endpoint.startsWith('/auth?action=admin')
+  );
+}
+
+function resolveScope(endpoint: string, scopeOverride?: AuthScope | null): AuthScope {
+  if (scopeOverride === null || scopeOverride === 'none') return 'none';
+  if (scopeOverride === 'admin' || scopeOverride === 'customer') return scopeOverride;
+  return isAdminEndpoint(endpoint) ? 'admin' : 'customer';
+}
+
 async function request<T>(
   endpoint: string,
   options: RequestInit = {},
-  authToken?: string | null,
+  scopeOverride?: AuthScope | null,
 ): Promise<T> {
+  purgeLegacyStoredTokens();
+
+  // Passing null or 'none' explicitly requests a guest/public call that
+  // ignores any ambient login cookies.
+  const scope = resolveScope(endpoint, scopeOverride);
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
+    'X-Auth-Scope': scope,
   };
-
-  // Add auth headers if available
-  let token = authToken;
-  if (token === undefined) {
-    const isAdminRoute = typeof window !== 'undefined' && window.location.pathname.startsWith('/admin');
-    if (isAdminRoute) {
-      token = localStorage.getItem('admin_auth_token') || localStorage.getItem('auth_token');
-    } else {
-      token = localStorage.getItem('auth_token') || localStorage.getItem('admin_auth_token');
-    }
-  }
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
 
   const userId = localStorage.getItem('user_id');
   if (userId) {
@@ -55,6 +86,8 @@ async function request<T>(
       // endpoints set their own private/no-store response policy server-side.
       cache: options.cache,
       headers,
+      // Same-origin requests send the HttpOnly session cookies.
+      credentials: 'same-origin',
       signal: controller.signal,
     });
   } catch (err: any) {
@@ -71,24 +104,15 @@ async function request<T>(
 
   if (!response.ok) {
     if ((response.status === 401 || response.status === 403) && typeof window !== 'undefined') {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      const tokenKey = token && adminToken === token ? 'admin_auth_token' : 'auth_token';
-      // A rejected admin token must not leave the administration UI looking
+      // A rejected admin session must not leave the administration UI looking
       // authenticated. Customer 403s intentionally retain their session.
-      const shouldInvalidate = response.status === 401 || tokenKey === 'admin_auth_token';
-      if (shouldInvalidate) {
-        localStorage.removeItem(tokenKey);
-      }
-      if (tokenKey === 'auth_token') {
-        if (response.status === 401) {
-          localStorage.removeItem('user_id');
-          localStorage.removeItem('cr_user_profile');
-        }
-      } else if (shouldInvalidate) {
+      if (scope === 'admin') {
         localStorage.removeItem('admin_session');
-      }
-      if (shouldInvalidate) {
-        window.dispatchEvent(new CustomEvent('cr-auth-expired', { detail: { tokenKey } }));
+        window.dispatchEvent(new CustomEvent('cr-auth-expired', { detail: { tokenKey: 'admin_auth_token' } }));
+      } else if (scope === 'customer' && response.status === 401) {
+        localStorage.removeItem('user_id');
+        localStorage.removeItem('cr_user_profile');
+        window.dispatchEvent(new CustomEvent('cr-auth-expired', { detail: { tokenKey: 'auth_token' } }));
       }
     }
     throw new ApiError(response.status, data.error || 'Request failed', data);
@@ -98,16 +122,16 @@ async function request<T>(
 }
 
 export const api = {
-  get: <T>(endpoint: string, authToken?: string | null) => request<T>(endpoint, { method: 'GET' }, authToken),
-  post: <T>(endpoint: string, body: any, authToken?: string | null) => request<T>(endpoint, {
+  get: <T>(endpoint: string, scope?: AuthScope | null) => request<T>(endpoint, { method: 'GET' }, scope),
+  post: <T>(endpoint: string, body: any, scope?: AuthScope | null) => request<T>(endpoint, {
     method: 'POST',
     body: JSON.stringify(body),
-  }, authToken),
-  patch: <T>(endpoint: string, body: any, authToken?: string | null) => request<T>(endpoint, {
+  }, scope),
+  patch: <T>(endpoint: string, body: any, scope?: AuthScope | null) => request<T>(endpoint, {
     method: 'PATCH',
     body: JSON.stringify(body),
-  }, authToken),
-  delete: <T>(endpoint: string, authToken?: string | null) => request<T>(endpoint, { method: 'DELETE' }, authToken),
+  }, scope),
+  delete: <T>(endpoint: string, scope?: AuthScope | null) => request<T>(endpoint, { method: 'DELETE' }, scope),
 };
 
 export { ApiError };

@@ -455,8 +455,7 @@ export const ResetPasswordPage: React.FC = () => {
     }
     setIsSubmitting(true);
     try {
-      await api.post('/auth?action=reset-password', { token, password });
-      localStorage.removeItem('auth_token');
+      await api.post('/auth?action=reset-password', { token, password }, null);
       localStorage.removeItem('user_id');
       localStorage.removeItem('cr_user_profile');
       setSuccess(true);

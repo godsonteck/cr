@@ -325,15 +325,14 @@ export const MultiStepCheckoutPage: React.FC = () => {
     setReturnError(null);
 
     try {
-      const customerToken = localStorage.getItem('auth_token');
       const guestCheckoutKey = sessionStorage.getItem('paystack_prepare_key');
       const guestOrderId = sessionStorage.getItem('paystack_guest_order_id');
       const isGuestReturn = sessionStorage.getItem('paystack_guest_checkout') === '1'
         && Boolean(guestCheckoutKey && guestOrderId);
       let existingOrder: Order | undefined;
-      if (!isGuestReturn && isAuthenticated && customerToken) {
+      if (!isGuestReturn && isAuthenticated) {
         try {
-          existingOrder = await api.get<Order>(`/orders?paymentReference=${encodeURIComponent(returnedReference)}`, customerToken);
+          existingOrder = await api.get<Order>(`/orders?paymentReference=${encodeURIComponent(returnedReference)}`);
         } catch {
           existingOrder = undefined;
         }
@@ -348,7 +347,7 @@ export const MultiStepCheckoutPage: React.FC = () => {
           orderId: existingOrder?.id || guestOrderId,
           reference: returnedReference,
           ...(isGuestReturn ? { guestCheckoutKey } : {}),
-        }, isGuestReturn ? null : customerToken);
+        }, isGuestReturn ? null : 'customer');
       if (confirmedOrder.paymentStatus !== 'paid') throw new Error('Payment is still awaiting confirmation.');
 
       sessionStorage.removeItem('paystack_prepare_key');
@@ -420,7 +419,6 @@ export const MultiStepCheckoutPage: React.FC = () => {
 
     setIsProcessing(true);
     try {
-      const customerToken = localStorage.getItem('auth_token');
       if (isAuthenticated) {
         sessionStorage.removeItem('paystack_prepare_key');
         sessionStorage.removeItem('paystack_guest_order_id');
@@ -447,7 +445,7 @@ export const MultiStepCheckoutPage: React.FC = () => {
       const preparedOrder = await api.post<Order>('/orders?action=prepare-paystack', {
         ...orderPayload,
         idempotencyKey,
-      }, customerToken);
+      }, isAuthenticated ? 'customer' : null);
       if (preparedOrder.paymentStatus !== 'pending' || preparedOrder.status === 'Cancelled') {
         sessionStorage.removeItem('paystack_prepare_key');
         throw new Error('This checkout attempt has ended. Please retry your payment.');
@@ -460,7 +458,7 @@ export const MultiStepCheckoutPage: React.FC = () => {
         orderId: preparedOrder.id,
         callbackUrl: `${window.location.origin}/checkout`,
         ...(!isAuthenticated ? { guestCheckoutKey: idempotencyKey } : {}),
-      }, customerToken);
+      }, isAuthenticated ? 'customer' : null);
       window.location.assign(result.checkoutUrl);
     } catch (error: any) {
       showAlert(error?.message || 'Paystack checkout could not be started. Please try again.', 'error', { persistent: true });

@@ -285,10 +285,9 @@ export function AdminEmailsScreen() {
   const loadAll = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true); else setLoading(true);
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
       const [statusData, historyData] = await Promise.all([
-        api.get<EmailStatus>('/emails?action=status', adminToken),
-        api.get<EmailHistoryResponse>('/emails?action=history', adminToken),
+        api.get<EmailStatus>('/emails?action=status'),
+        api.get<EmailHistoryResponse>('/emails?action=history'),
       ]);
       setStatus(statusData);
       setHistory(historyData);

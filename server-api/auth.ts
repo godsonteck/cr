@@ -4,7 +4,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { db } from '../src/database.js';
 import { adminSessions, passwordResetTokens, users, orders } from '../src/db/schema.js';
-import { requireAuth, signToken } from './_auth.js';
+import { clearSessionCookies, requireAuth, setSessionCookie, signToken } from './_auth.js';
 import { getPaystackSecretKey } from './_paystack.js';
 import {
   enforceRateLimits,
@@ -128,7 +128,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // administrator session from localStorage alone: a customer JWT is valid
     // authentication, but it must not unlock catalog administration.
     if (method === 'GET' && query.action === 'session') {
-      const auth = await requireAuth(req, res);
+      const auth = await requireAuth(req, res, { prefer: 'admin' });
       if (!auth) return;
 
       return res.status(200).json({
@@ -288,6 +288,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           });
         }
 
+        // Force the account holder to sign in again with the new password on
+        // this browser (the emailed link may have been opened elsewhere).
+        clearSessionCookies(res, ['customer']);
         return res.status(200).json({
           ok: true,
           message: 'Your password has been updated. You can now sign in with your new password.',
@@ -364,8 +367,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           adminName: admin.adminName,
         }, '12h');
 
+        setSessionCookie(res, 'admin', token);
         return res.status(200).json({
-          token,
           admin: {
             id: admin.id,
             adminName: admin.adminName,
@@ -414,7 +417,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         const token = signToken({ sub: user.id, email: user.email, role: 'customer', name: user.fullName });
-        return res.status(200).json({ token, user: stripPassword(user) });
+        setSessionCookie(res, 'customer', token);
+        return res.status(200).json({ user: stripPassword(user) });
       }
 
       if (action === 'paystack-initialize') {
@@ -512,13 +516,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         name: user.fullName,
       });
 
+      setSessionCookie(res, 'customer', token);
       return res.status(200).json({
-        token,
         user: stripPassword(user),
       });
     }
 
     if (method === 'DELETE') {
+      const logoutScope = typeof query.scope === 'string' ? query.scope : '';
+      if (logoutScope === 'admin') {
+        clearSessionCookies(res, ['admin']);
+      } else if (logoutScope === 'customer') {
+        clearSessionCookies(res, ['customer']);
+      } else {
+        clearSessionCookies(res);
+      }
       return res.status(200).json({ success: true });
     }
 

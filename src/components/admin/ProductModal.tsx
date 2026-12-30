@@ -435,10 +435,8 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
     }
     setIsProcessingPhotos(true);
     try {
-      const adminToken = localStorage.getItem('admin_auth_token');
-      if (!adminToken) throw new Error('Administrator session required. Please sign in again.');
       const images = await Promise.all(
-        valid.map(file => uploadImageToR2(file, adminToken))
+        valid.map(file => uploadImageToR2(file))
       );
       const nextImages = Array.from(new Set([...uploadedImagesRef.current, ...images]));
       uploadedImagesRef.current = nextImages;
@@ -1287,9 +1285,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({ isOpen, onClose, pro
                               const file = e.target.files?.[0];
                               if (file) {
                                 try {
-                                  const adminToken = localStorage.getItem('admin_auth_token');
-                                  if (!adminToken) throw new Error('Sign in as admin first.');
-                                  const url = await uploadImageToR2(file, adminToken);
+                                  const url = await uploadImageToR2(file);
                                   setVariants(prev => prev.map((item, idx) => idx === vIdx ? { ...item, image: url } : item));
                                   if (!uploadedImages.includes(url)) {
                                     setUploadedImages(prev => [...prev, url]);

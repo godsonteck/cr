@@ -3,7 +3,7 @@ import { db } from '../src/database.js';
 import { orders, products, storeSettings, promoCodes, flashDeals, notifications, posPayments, inventoryMovements, auditLogs, users } from '../src/db/schema.js';
 import { eq, desc, asc, and, sql, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
-import { requireAdmin, requireAuth } from './_auth.js';
+import { hasAuthCredentials, requireAdmin, requireAuth } from './_auth.js';
 import { getPaystackSecretKey } from './_paystack.js';
 import {
   orderNotificationRows,
@@ -547,7 +547,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const isPaystackPrepare = query.action === 'prepare-paystack';
       const isWhatsAppOrder = query.channel === 'whatsapp';
       const isPosOrder = query.channel === 'pos';
-      const isGuestPaystackCheckout = isPaystackPrepare && !isPosOrder && !isWhatsAppOrder && !req.headers.authorization;
+      const isGuestPaystackCheckout = isPaystackPrepare && !isPosOrder && !isWhatsAppOrder && !hasAuthCredentials(req);
       const auth = isWhatsAppOrder ? null : isPosOrder ? await requireAdmin(req, res) : isGuestPaystackCheckout ? null : await requireAuth(req, res);
       if (!isWhatsAppOrder && !isGuestPaystackCheckout && !auth) return;
       if (isPosOrder && !['Super Admin', 'Store Manager', 'Cashier'].includes(auth?.adminRole || '')) {

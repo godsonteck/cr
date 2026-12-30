@@ -46,7 +46,7 @@ async function compressImage(file: File): Promise<File> {
   });
 }
 
-async function uploadFallback(file: File, adminToken: string): Promise<string> {
+async function uploadFallback(file: File): Promise<string> {
   const reader = new FileReader();
   const dataUrl = await new Promise<string>((resolve, reject) => {
     reader.onerror = reject;
@@ -55,9 +55,10 @@ async function uploadFallback(file: File, adminToken: string): Promise<string> {
   });
   const res = await fetch('/api/products?imageUpload=true', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${adminToken}`,
+      'X-Auth-Scope': 'admin',
     },
     body: JSON.stringify({ image: dataUrl }),
   });
@@ -75,10 +76,7 @@ interface SignResponse {
   publicUrl?: string;
 }
 
-export async function uploadImageToR2(
-  file: File,
-  adminToken: string,
-): Promise<string> {
+export async function uploadImageToR2(file: File): Promise<string> {
   if (!ALLOWED_TYPES.includes(file.type)) {
     throw new R2UploadError('Use a JPG, PNG, WEBP, or GIF image.');
   }
@@ -91,9 +89,10 @@ export async function uploadImageToR2(
   try {
     const signRes = await fetch('/api/r2-sign', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${adminToken}`,
+        'X-Auth-Scope': 'admin',
       },
       body: JSON.stringify({
         contentType: 'image/jpeg',
@@ -102,13 +101,13 @@ export async function uploadImageToR2(
     });
 
     if (!signRes.ok) {
-      return uploadFallback(compressed, adminToken);
+      return uploadFallback(compressed);
     }
 
     const signData = (await signRes.json()) as SignResponse;
 
     if (!signData.configured || !signData.uploadUrl || !signData.publicUrl) {
-      return uploadFallback(compressed, adminToken);
+      return uploadFallback(compressed);
     }
 
     const putRes = await fetch(signData.uploadUrl, {
@@ -118,12 +117,12 @@ export async function uploadImageToR2(
     });
 
     if (!putRes.ok) {
-      return uploadFallback(compressed, adminToken);
+      return uploadFallback(compressed);
     }
 
     return signData.publicUrl;
   } catch {
-    return uploadFallback(compressed, adminToken);
+    return uploadFallback(compressed);
   }
 }
 
