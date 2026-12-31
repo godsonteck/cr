@@ -6,8 +6,8 @@ import { useStore } from '../../context/StoreContext';
 import { storefrontListings } from '../../lib/storefrontListings';
 import { getHeroImageSource } from '../../lib/storefrontImages';
 
-const INITIAL_VISIBLE_PRODUCTS = 24;
-const PRODUCTS_PAGE_SIZE = 24;
+const INITIAL_VISIBLE_PRODUCTS = 12;
+const PRODUCTS_PAGE_SIZE = 12;
 
 export const HomePage: React.FC = () => {
   const { products, storeSettings, flashDeals, loading } = useStore();
