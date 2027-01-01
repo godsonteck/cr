@@ -27,7 +27,7 @@ import {
   Filter,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { ProductVariant, ProductReview } from '../../types';
+import { Product, ProductVariant, ProductReview } from '../../types';
 import { ProductCard } from './ProductCard';
 import { Button, Badge } from '../common/UIPrimitives';
 import { useCart } from '../../context/CartContext';
@@ -99,9 +99,34 @@ export const ProductDetailPage: React.FC = () => {
   const { user, isAuthenticated } = useAuth();
   const { showAlert } = useAlert();
 
-  const product = useMemo(() => {
+  const baseProduct = useMemo(() => {
     return publishedProducts.find(p => p.id === productId || p.seoSlug === productId);
   }, [productId, publishedProducts]);
+  // The public product list omits long-form copy to keep the catalog payload small.
+  // Load the complete record for the product page and merge it over the list summary.
+  const [productDetail, setProductDetail] = useState<Product | null>(null);
+  const baseProductId = baseProduct?.id;
+  const needsProductDetail = Boolean(baseProduct && !('description' in baseProduct));
+
+  useEffect(() => {
+    if (!baseProductId || !needsProductDetail) return;
+    let cancelled = false;
+    api.get<Product>(`/products?id=${encodeURIComponent(baseProductId)}`, null)
+      .then(detail => {
+        if (!cancelled && detail?.id === baseProductId) setProductDetail(detail);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [baseProductId, needsProductDetail]);
+
+  const product = useMemo(() => {
+    if (!baseProduct) return undefined;
+    return productDetail?.id === baseProduct.id
+      ? { ...baseProduct, ...productDetail }
+      : baseProduct;
+  }, [baseProduct, productDetail]);
 
   const [selectedImage, setSelectedImage] = useState<string>('');
   const [quantity, setQuantity] = useState(1);
@@ -764,9 +789,18 @@ export const ProductDetailPage: React.FC = () => {
             <div className="p-6 text-sm leading-relaxed text-stone-800 dark:text-stone-200">
               {activeTab === 'description' && (
                 <div>
-                  <p className={`whitespace-pre-line text-sm leading-7 ${!descExpanded ? 'line-clamp-6' : ''}`}>
-                    {product.description}
-                  </p>
+                  {product.description ? (
+                    <p className={`whitespace-pre-line text-sm leading-7 ${!descExpanded ? 'line-clamp-6' : ''}`}>
+                      {product.description}
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5 animate-pulse" aria-label="Loading product description">
+                      <div className="h-3.5 w-full rounded bg-stone-200 dark:bg-slate-700" />
+                      <div className="h-3.5 w-11/12 rounded bg-stone-200 dark:bg-slate-700" />
+                      <div className="h-3.5 w-4/5 rounded bg-stone-200 dark:bg-slate-700" />
+                      <div className="h-3.5 w-2/3 rounded bg-stone-200 dark:bg-slate-700" />
+                    </div>
+                  )}
                   {product.description && product.description.length > 300 && (
                     <button
                       onClick={() => setDescExpanded(!descExpanded)}

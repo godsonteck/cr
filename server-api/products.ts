@@ -426,6 +426,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ? results.filter((product: any) => hasAvailableInventory(product))
         : results;
       const liveResults = await attachLiveReviewStats(availableResults.map(normalizeProductInventory));
+      // Public listing endpoints are fetched by every storefront visitor. Long-form
+      // copy (description, ingredients/details, SEO fields and audit timestamps) is
+      // only needed on the product page (fetched via ?id=) and in the admin catalog
+      // (includeUnpublished=true), so omit it from the public list payload.
+      const responseProducts = includeUnpublished
+        ? liveResults
+        : liveResults.map((product: any) => {
+            const { description, details, seoDescription, seoTitle, createdAt, updatedAt, ...summary } = product;
+            return summary;
+          });
 
       const totalQuery = conditions.length > 0
         ? db.select({ count: sql<number>`count(*)` }).from(products).where(and(...conditions))
@@ -434,7 +444,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const total = Number(totalResult[0]?.count ?? 0);
 
       return res.status(200).json({
-        products: liveResults,
+        products: responseProducts,
         pagination: { total, limit, offset, hasMore: offset + limit < total },
       });
     }

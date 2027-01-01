@@ -98,17 +98,27 @@ export const HomePage: React.FC = () => {
             className="editorial-hero relative mt-4 aspect-[4/3] min-h-[18rem] overflow-hidden rounded-[1.75rem] border border-white/20 bg-[var(--bg-soft)] shadow-[0_24px_60px_rgba(32,19,17,0.12)] sm:mt-6 sm:min-h-0 sm:aspect-[16/9] lg:aspect-[21/9]"
             aria-label="Store hero"
           >
-            <img
-              src={heroImage.src}
-              srcSet={heroImage.srcSet}
-              sizes={heroImage.sizes}
-              alt=""
-              width={1600}
-              height={900}
-              fetchPriority="high"
-              decoding="async"
-              className="absolute inset-0 h-full w-full object-cover"
-            />
+            <picture>
+              {heroImage.mobileSrcSet && (
+                <source
+                  media="(max-width: 639px)"
+                  srcSet={heroImage.mobileSrcSet}
+                  sizes={heroImage.mobileSizes}
+                  type="image/webp"
+                />
+              )}
+              <img
+                src={heroImage.src}
+                srcSet={heroImage.srcSet}
+                sizes={heroImage.sizes}
+                alt=""
+                width={1600}
+                height={900}
+                fetchPriority="high"
+                decoding="async"
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            </picture>
             <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/35 to-black/10" />
             <div className="absolute inset-0 flex max-w-xl flex-col justify-end px-5 py-6 text-white sm:px-10 sm:py-14 lg:px-14">
               <h1 className="max-w-[12ch] break-words font-display text-2xl leading-[1.05] sm:text-4xl lg:text-5xl">

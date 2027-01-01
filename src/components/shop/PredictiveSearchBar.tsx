@@ -74,15 +74,17 @@ export const PredictiveSearchBar: React.FC<PredictiveSearchBarProps> = ({
     const matchedProds = products.filter(p => {
       const name = p.name.toLowerCase();
       const brand = p.brand.toLowerCase();
-      const desc = p.description.toLowerCase();
+      const desc = (p.description || '').toLowerCase();
       const highlights = p.highlights ? p.highlights.join(' ').toLowerCase() : '';
       const category = p.category.toLowerCase();
+      const categoryLabel = (p.categoryLabel || '').toLowerCase();
       return (
         name.includes(query) ||
         brand.includes(query) ||
         desc.includes(query) ||
         highlights.includes(query) ||
-        category.includes(query)
+        category.includes(query) ||
+        categoryLabel.includes(query)
       );
     }).slice(0, 5);
 

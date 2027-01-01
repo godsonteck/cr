@@ -276,8 +276,9 @@ export const SearchResultsPage: React.FC = () => {
         p.name.toLowerCase().includes(q) ||
         p.brand.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.highlights.some(h => h.toLowerCase().includes(q))
+        (p.categoryLabel || '').toLowerCase().includes(q) ||
+        (p.description || '').toLowerCase().includes(q) ||
+        (p.highlights || []).some(h => h.toLowerCase().includes(q))
       );
     });
   }, [query, publishedProducts]);
